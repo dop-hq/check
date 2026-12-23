@@ -277,6 +277,41 @@ test("waits", async () => { await new Promise((r) => setTimeout(r, 1500)); expec
     expect(pids()).toHaveLength(2);
   });
 
+  it("is told of the workers a target of the run's own carries, also for a run pushed there while it waited", async () => {
+    const artifacts = join(project.dir, "artifacts");
+    const body = spawn(
+      process.execPath,
+      [join(RUNTIME, "runner/run-burst-body.mjs")],
+      {
+        cwd: project.root,
+        env: {
+          ...project.env,
+          DOP_CHECK_DEDICATED_RUNNER: "1",
+          DOP_BURST_ARTIFACTS: artifacts,
+          DOP_CHECK_SPEC: JSON.stringify({
+            kind: "e2e",
+            adapter: "playwright",
+            cwd: project.root,
+            args: ["node_modules/@playwright/test/cli.js", "test"],
+            wrap: true,
+            serve: ["node", "serve.mjs"],
+          }),
+        },
+      },
+    );
+    let out = "";
+    for (const stream of [body.stdout, body.stderr])
+      stream.setEncoding("utf8").on("data", (text: string) => {
+        out += text;
+      });
+    const exit = await new Promise((resolve) => body.on("close", resolve));
+    expect(exit, out).toBe(0);
+    const [, count] = /^playwright: (\d+) workers? \(\d+ cpus/m.exec(out) ?? [];
+    expect(count, out).toBeDefined();
+    expect(serveLog(artifacts)).toContain(`told ${String(count)} workers`);
+    expect(record(artifacts).workers).toBe(count);
+  });
+
   it("asks every process of the server to end, and the run waits until they have", async () => {
     mode({ slow: true });
     project.write({

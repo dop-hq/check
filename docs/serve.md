@@ -9,6 +9,7 @@ It starts the command, waits for one line, runs the tests and ends it.
 It starts in the project's folder, once the run holds its workers, here or on the target.
 `DOP_CHECK_SERVE_WORKERS` is the number of workers the tests will run on.
 It is `1` on a target without `DOP_CHECK_DEDICATED_RUNNER` ([rules.md](rules.md)) and without a number set by hand, and the tests then run on one worker too.
+A `--workers` of the call itself reaches only the tests: a server for each worker needs `DOP_CHECK_PLAYWRIGHT_WORKERS` instead.
 Its environment is the tests' own.
 
 ## What it answers

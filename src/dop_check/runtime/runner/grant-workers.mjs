@@ -2,6 +2,7 @@ import { availableParallelism, freemem, homedir } from "node:os";
 import { join } from "node:path";
 import { sizedBy } from "./adapters.mjs";
 import { readJsonObject } from "./json-file.mjs";
+import { dedicatedRunner } from "./machine-switches.mjs";
 import { GRANT_ENV, workerCount } from "./worker-count.mjs";
 
 /** The variable `dop-burst` names the run a command was started by in. */
@@ -65,5 +66,31 @@ export function grantWorkers(env, { need, ...asked }, { adapter, counted }) {
       ...Object.fromEntries(sized.map((s) => [s.variable, s.count])),
     },
     line: sized.map((s) => `${s.line}\n`).join(""),
+  };
+}
+
+/**
+ * What a run's children need to know of the workers a machine carries that runs this one run alone.
+ *
+ * @param {NodeJS.ProcessEnv} env - Environment
+ * @param {string | null} adapter - The framework it starts, null for a script of the project's own
+ * @returns {{ env: Record<string, string>, line: string }} The variables no count is set in yet, and a
+ *   line for each; both empty on any other machine
+ */
+export function carriedWorkers(env, adapter) {
+  const sized = dedicatedRunner(env)
+    ? sizedBy(adapter).filter(({ workers }) => !env[workers.env])
+    : [];
+  const counts = sized.map(({ name, workers }) => ({
+    variable: workers.env,
+    ...workerCount(name, workers, {
+      env,
+      cpus: availableParallelism(),
+      freeBytes: freemem(),
+    }),
+  }));
+  return {
+    env: Object.fromEntries(counts.map((c) => [c.variable, c.count])),
+    line: counts.map((c) => `${c.line}\n`).join(""),
   };
 }

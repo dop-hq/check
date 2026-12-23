@@ -34,7 +34,7 @@ import {
   usualOn,
 } from "./file-times.mjs";
 import { LANES_ENV } from "./file-feed.mjs";
-import { grantWorkers } from "./grant-workers.mjs";
+import { carriedWorkers, grantWorkers } from "./grant-workers.mjs";
 import { unpackText } from "./pack-argument.mjs";
 import { runRetried, shaOf } from "./retry.mjs";
 import { saveHistory } from "./run-progress.mjs";
@@ -134,6 +134,11 @@ if (!isRemote) {
   Object.assign(env, granted.env);
   if (log) appendFileSync(log, granted.line);
   else process.stderr.write(granted.line);
+} else if (spec.serve) {
+  // The server is told the count, so it is known before the record's wrapper starts.
+  const carried = carriedWorkers(env, spec.adapter ?? null);
+  Object.assign(env, carried.env);
+  process.stdout.write(carried.line);
 }
 
 const cmdArgs = /** @type {string[]} */ (spec.args || []);

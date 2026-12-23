@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
-import { availableParallelism, freemem, totalmem } from "node:os";
+import { availableParallelism, totalmem } from "node:os";
 import process from "node:process";
 import { DESCRIBED, sizedBy } from "./adapters.mjs";
+import { carriedWorkers } from "./grant-workers.mjs";
 import { collectEnv } from "./run-env.mjs";
 import { startRunMeta } from "./run-meta.mjs";
 import {
@@ -13,9 +14,7 @@ import {
   readScope,
   runResult,
 } from "./run-result.mjs";
-import { dedicatedRunner } from "./machine-switches.mjs";
 import { runnerRecord } from "./vitest-workers.mjs";
-import { workerCount } from "./worker-count.mjs";
 
 /**
  * Run any command inside a run folder and leave `run.json` and `load.tsv`
@@ -58,17 +57,11 @@ const kind = flag("--kind") ?? "verify";
 /** @type {NodeJS.ProcessEnv} */
 const childEnv = { ...process.env, DOP_CHECK_RUN_DIR: runDir };
 const sized = sizedBy(flag("--adapter"));
-if (kind !== "checks" && dedicatedRunner())
-  for (const { name, workers } of sized) {
-    if (process.env[workers.env]) continue;
-    const { count, line } = workerCount(name, workers, {
-      env: process.env,
-      cpus: availableParallelism(),
-      freeBytes: freemem(),
-    });
-    childEnv[workers.env] = count;
-    process.stdout.write(`${line}\n`);
-  }
+if (kind !== "checks") {
+  const carried = carriedWorkers(process.env, flag("--adapter"));
+  Object.assign(childEnv, carried.env);
+  process.stdout.write(carried.line);
+}
 
 let aborted = false;
 
