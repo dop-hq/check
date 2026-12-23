@@ -46,6 +46,20 @@ An expected red runs no second time, and the digest shows it apart from the othe
 `--expect-red` may stand more than once; its title is part of a name, or the whole one where a test has just that.
 `--intent regression` and `--intent wip` say in the record what a run was for and change nothing else.
 
+### A server beside the e2e tests
+
+Playwright's own `webServer` works as it does without `dop check`.
+It starts again for each isolated retry, though, and takes the number of workers as it is.
+A project that builds first, or starts a server for each worker, names a command in `dop-check.json` instead:
+
+```json
+{ "serve": ["node", "tools/serve.mjs"] }
+```
+
+The command builds and starts what the tests need, here or on the target, and stays until it is ended.
+Once the server is up it prints one line: `{"version": 2, "env": {"BASE_URL": "http://127.0.0.1:4100"}}`.
+[docs/serve.md](docs/serve.md) says what it is told, what it may answer and how it ends.
+
 | Exit | Meaning |
 |---|---|
 | the tests' own | They ran; `0` is green, or red as the call expected. |
@@ -68,6 +82,6 @@ The browsers of a Playwright project belong in the target's image or in the same
 
 ## More
 
-- [Architecture and premises](docs/adr/0001-architecture.md)
+- [Architecture and premises](docs/adr/0001-architecture.md), amended for [frameworks, intent and server](docs/adr/0002-frameworks-intent-server.md)
 - [Terms](CONTEXT.md)
 - [Contributing](CONTRIBUTING.md)

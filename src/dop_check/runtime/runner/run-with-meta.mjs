@@ -23,10 +23,11 @@ import { workerCount } from "./worker-count.mjs";
  * that leaves no record of its own.
  *
  *     node run-with-meta.mjs --dir <run folder> [--kind verify]
- *       [--task <id>] [--adapter <name>] [--commit-run] -- <command> [args…]
+ *       [--task <id>] [--adapter <name>] [--commit-run] [--not-started] -- <command> [args…]
  *
  * `--adapter` names the framework the command is, whose configuration the record then describes.
  * `--commit-run` says the command tests a commit in a checkout beside the repo.
+ * `--not-started` leaves the record of a command that could not be started, and starts nothing.
  * The command inherits stdio and gets `DOP_CHECK_RUN_DIR=<run folder>`, where
  * the tests write their JSON report as `results.json`.
  * On a dedicated runner with no worker count set, it
@@ -47,7 +48,7 @@ const flag = (/** @type {string} */ name) => {
 const runDir = flag("--dir");
 if (!runDir || command.length === 0) {
   process.stderr.write(
-    "usage: run-with-meta.mjs --dir <run folder> [--kind k] [--task id] [--adapter name] [--commit-run] -- <command…>\n",
+    "usage: run-with-meta.mjs --dir <run folder> [--kind k] [--task id] [--adapter name] [--commit-run] [--not-started] -- <command…>\n",
   );
   process.exit(2);
 }
@@ -93,7 +94,9 @@ startRunMeta({
     else if (report?.total === 0) outcome = "no_tests";
     const scope = readScope(runDir);
     const notes = readNotes(runDir);
+    if (notes.error) outcome = "error";
     return {
+      ...(notes.error ? { error: notes.error } : {}),
       ...(notes.parts.length > 0 || notes.stamp
         ? runResult({
             place: { at: "here" },
@@ -123,6 +126,7 @@ startRunMeta({
     };
   },
 }).phase("tests");
+if (own.includes("--not-started")) process.exit(1);
 
 const child = spawn(/** @type {string} */ (command[0]), command.slice(1), {
   stdio: "inherit",

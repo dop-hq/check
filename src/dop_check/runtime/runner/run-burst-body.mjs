@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import { join, relative } from "node:path";
 import process from "node:process";
-import { frameworkOf } from "./adapters.mjs";
+import { adapterOf, frameworkOf } from "./adapters.mjs";
 import {
   BODY_AT_FILE,
   HERE_TICK_MS,
@@ -39,9 +39,10 @@ import { unpackText } from "./pack-argument.mjs";
 import { runRetried, shaOf } from "./retry.mjs";
 import { saveHistory } from "./run-progress.mjs";
 import { RUN_LEDGER_FILE, TREE_FILE } from "./remote-result.mjs";
-import { settleIntent } from "./run-result.mjs";
+import { settleRecord } from "./run-result.mjs";
 import { OUTPUT_TEED_ENV } from "./output-teed.mjs";
 import { SLOT_HELD_ENV } from "./run-limits.mjs";
+import { runServed } from "./serve-tests.mjs";
 import { startChild } from "./start-child.mjs";
 import { RUNNER_HIDDEN } from "./worktree-tree.mjs";
 
@@ -159,20 +160,23 @@ const body = framework
 
 const needsMeta = Boolean(runDir) && Boolean(spec.wrap);
 const wrappedCommand = needsMeta ? process.execPath : command;
-const wrappedArgs = needsMeta
-  ? [
-      join(import.meta.dirname, "run-with-meta.mjs"),
-      "--dir",
-      runDir,
-      "--kind",
-      kind,
-      ...(spec.adapter ? ["--adapter", String(spec.adapter)] : []),
-      ...(spec.commitRun ? ["--commit-run"] : []),
-      "--",
-      command,
-      ...body,
-    ]
-  : body;
+/** The arguments of a run's command. @param {string[]} [more] - Flags of the wrapper @returns {string[]} */
+const wrappedArgs = (more = []) =>
+  needsMeta
+    ? [
+        join(import.meta.dirname, "run-with-meta.mjs"),
+        ...more,
+        "--dir",
+        runDir,
+        "--kind",
+        kind,
+        ...(spec.adapter ? ["--adapter", String(spec.adapter)] : []),
+        ...(spec.commitRun ? ["--commit-run"] : []),
+        "--",
+        command,
+        ...body,
+      ]
+    : body;
 
 const progress = spec.counts
   ? startBurstProgress({
@@ -214,30 +218,45 @@ function start(bin, binArgs, childEnv) {
 
 let code;
 if (framework) {
-  code = await runRetried({
-    framework,
-    start: (more) =>
-      start(wrappedCommand, wrappedArgs, {
-        ...env,
-        ...more,
+  const write = (/** @type {string} */ text) => {
+    if (log) appendFileSync(log, text);
+    else process.stderr.write(text);
+  };
+  code = await runServed(
+    {
+      serve: spec.serve,
+      cwd: targetCwd,
+      env,
+      workersEnv: adapterOf(spec.adapter).workers?.env,
+      runDir,
+      write,
+    },
+    (served) =>
+      runRetried({
+        framework,
+        start: (more) =>
+          start(wrappedCommand, wrappedArgs(), { ...served, ...more }),
+        retry: (unit, aloneEnv) =>
+          start(
+            process.execPath,
+            framework.alone(args, unit.select, { configured }),
+            aloneEnv,
+          ),
+        env: served,
+        progressFile: progress?.file,
+        intent: spec.intent ?? null,
+        sha: shaOf(targetCwd),
+        runDir,
+        write,
       }),
-    retry: (unit, aloneEnv) =>
-      start(
-        process.execPath,
-        framework.alone(args, unit.select, { configured }),
-        aloneEnv,
-      ),
-    env,
-    progressFile: progress?.file,
-    intent: spec.intent ?? null,
-    sha: shaOf(targetCwd),
-    runDir,
-    write: (text) =>
-      log ? appendFileSync(log, text) : process.stderr.write(text),
-  });
-  if (runDir) settleIntent(runDir, code);
+    async () => {
+      if (needsMeta)
+        await start(wrappedCommand, wrappedArgs(["--not-started"]), env);
+    },
+  );
+  if (runDir) settleRecord(runDir, code);
 } else {
-  code = await start(wrappedCommand, wrappedArgs, env);
+  code = await start(wrappedCommand, wrappedArgs(), env);
 }
 
 const kept = progress?.stop(code);

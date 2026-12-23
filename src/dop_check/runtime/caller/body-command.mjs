@@ -46,17 +46,20 @@ export function bodySpec({ plan, root, folder, digest, sized, budget }) {
     wrap: plan.wrap.here,
     commitRun: plan.commit !== null,
     lanes: plan.lanes,
-    ...intentOf(plan),
+    ...aroundOf(plan),
   };
 }
 
 /**
- * The intent of a plan as a body holds its run against it.
+ * What stands around the tests of a run: the intent its body holds them against, with the files the run
+ * names, and the command of their server.
  *
- * @param {Pick<RunPlan, "intent" | "files">} plan - The plan
- * @returns {{ intent?: import("../runner/run-intent.mjs").Intent }} The intent with the files the run
- *   names, nothing for a call that says none
+ * @param {Pick<RunPlan, "intent" | "serve" | "files">} plan - The plan
+ * @returns {import("../runner/retry.mjs").Around} Both, each only where the plan has it
  */
-export function intentOf({ intent, files }) {
-  return intent ? { intent: { ...intent, files } } : {};
+export function aroundOf({ intent, serve, files }) {
+  return {
+    ...(intent ? { intent: { ...intent, files } } : {}),
+    ...(serve ? { serve } : {}),
+  };
 }

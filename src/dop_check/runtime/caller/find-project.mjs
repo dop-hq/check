@@ -10,7 +10,18 @@ export const CONFIG_FILE = "dop-check.json";
 const PACKAGE_FILE = "package.json";
 
 /** The keys a {@link CONFIG_FILE} may have. */
-const KEYS = ["version", "rules"];
+const KEYS = ["version", "rules", "serve"];
+
+/**
+ * Whether a value is a command, one text for each word.
+ *
+ * @param {unknown} value - The value
+ * @returns {value is string[]} True when it is
+ */
+export const isCommand = (value) =>
+  Array.isArray(value) &&
+  value.length > 0 &&
+  value.every((word) => typeof word === "string" && word !== "");
 
 /** What cannot be read of a project, in the words the caller sees. */
 export class ProjectError extends Error {}
@@ -22,6 +33,7 @@ export class ProjectError extends Error {}
  * @property {string} folder - The project's folder, absolute
  * @property {string} root - The root of the git checkout it is in, the folder itself without one
  * @property {string[] | null} rules - The command of its rules, null when it names none
+ * @property {string[] | null} serve - The command of the server its e2e tests need, null when it names none
  */
 
 /**
@@ -59,7 +71,7 @@ function checkoutRoot(folder) {
  * Read a project's {@link CONFIG_FILE}.
  *
  * @param {string} file - The file
- * @returns {{ version?: string, rules?: string[] }} What it says
+ * @returns {{ version?: string, rules?: string[], serve?: string[] }} What it says
  * @throws {ProjectError} When it is no object of the known keys
  */
 function readConfig(file) {
@@ -78,19 +90,17 @@ function readConfig(file) {
     throw new ProjectError(
       `${file} has unknown keys: ${unknown.join(", ")} (known: ${KEYS.join(", ")})`,
     );
-  const { version, rules } = config;
+  const { version } = config;
   if (version !== undefined && typeof version !== "string")
     throw new ProjectError(`${file}: «version» is a text`);
-  if (
-    rules !== undefined &&
-    !(
-      Array.isArray(rules) &&
-      rules.length > 0 &&
-      rules.every((word) => typeof word === "string" && word !== "")
-    )
-  )
+  for (const key of ["rules", "serve"])
+    if (config[key] !== undefined && !isCommand(config[key]))
+      throw new ProjectError(
+        `${file}: «${key}» is a command, one text for each word`,
+      );
+  if (config.rules && config.serve)
     throw new ProjectError(
-      `${file}: «rules» is a command, one text for each word`,
+      `${file}: a project with «rules» names «serve» in its plans`,
     );
   return config;
 }
@@ -113,8 +123,8 @@ export function findProject(cwd) {
       `no ${CONFIG_FILE} and no ${PACKAGE_FILE} in ${from} or above it`,
     );
   const root = checkoutRoot(folder);
-  if (!configured) return { folder, root, rules: null };
-  const { version, rules } = readConfig(join(folder, CONFIG_FILE));
+  if (!configured) return { folder, root, rules: null, serve: null };
+  const { version, rules, serve } = readConfig(join(folder, CONFIG_FILE));
   if (version !== undefined && version !== VERSION)
     throw new ProjectError(
       `${join(folder, CONFIG_FILE)} names dop-check ${version}, installed is ${VERSION}`,
@@ -127,5 +137,6 @@ export function findProject(cwd) {
       rules?.map((word) =>
         word.startsWith("./") ? resolve(folder, word) : word,
       ) ?? null,
+    serve: serve ?? null,
   };
 }

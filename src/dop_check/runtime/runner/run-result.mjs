@@ -103,6 +103,22 @@ export function noteIntent(runDir, intent) {
 }
 
 /**
+ * Note into a run folder why the run has no result that counts.
+ *
+ * @param {string | null | undefined} runDir - The run folder
+ * @param {string} error - Why
+ */
+export function noteError(runDir, error) {
+  if (!runDir) return;
+  const path = join(runDir, RESULT_FILE);
+  try {
+    writeWhole(path, { ...readJsonObject(path), error });
+  } catch {
+    // as notePart
+  }
+}
+
+/**
  * The fields of `run.json` that say what a run was for.
  *
  * @param {HeldIntent | undefined} intent - The noted intent, undefined for a call that said none
@@ -120,24 +136,25 @@ export function intentFields(intent) {
 }
 
 /**
- * Bring the record of a run that ended here in line with its intent, which is held against it after
- * the record was written.
+ * Bring the record of a run that ended here in line with what was noted after it was written: how it
+ * kept to its intent, and an error that takes its result away.
  *
  * @param {string} folder - The run folder
  * @param {number} code - The exit code of the whole run
  */
-export function settleIntent(folder, code) {
-  const { intent } = readNotes(folder);
+export function settleRecord(folder, code) {
+  const { intent, error } = readNotes(folder);
   const record = readJsonObject(join(folder, "run.json"));
-  if (!intent || !record) return;
-  const { holds } = intent.check;
+  if (!record || (!intent && !error)) return;
+  const holds = error ? null : (intent?.check.holds ?? null);
+  const judged = ["passed", "failed"].includes(String(record["outcome"]));
   writeRunJson(folder, {
-    ...intentFields(intent),
-    ...(holds === null ? {} : { exit_code: code }),
-    ...(holds !== null &&
-    ["passed", "failed"].includes(String(record["outcome"]))
+    ...(intent ? intentFields(intent) : {}),
+    ...(error ? { outcome: "error", error } : {}),
+    ...(holds !== null && judged
       ? { outcome: holds ? "passed" : "failed" }
       : {}),
+    ...(error || holds !== null ? { exit_code: code } : {}),
   });
 }
 
@@ -145,7 +162,8 @@ export function settleIntent(folder, code) {
  * What a run folder's notes hold.
  *
  * @param {string} runDir - The run folder
- * @returns {{ parts: Part[], stamp?: Stamp, intent?: HeldIntent }} The noted parts, stamp and intent
+ * @returns {{ parts: Part[], stamp?: Stamp, intent?: HeldIntent, error?: string }} The noted parts, stamp,
+ *   intent and error
  */
 export function readNotes(runDir) {
   const noted = readJsonObject(join(runDir, RESULT_FILE)) ?? {};
@@ -155,6 +173,7 @@ export function readNotes(runDir) {
     ...(noted["intent"]
       ? { intent: /** @type {HeldIntent} */ (noted["intent"]) }
       : {}),
+    ...(noted["error"] ? { error: String(noted["error"]) } : {}),
   };
 }
 

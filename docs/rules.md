@@ -59,6 +59,7 @@ A field that is renamed or removed, or that changes its meaning, raises it.
 | `configured` | The framework's config reads [the environment](#environment) itself, so no reporter, no output folder and no worker count is added to its command. |
 | `wrap` | `here` and `there`: whether the body is wrapped to leave a `run.json`. |
 | `intent` | Optional: what the call expects of its result, or `null`. |
+| `serve` | Optional: the command that gets the tests their server ([serve.md](serve.md)), or `null`; it needs an `adapter`. |
 | `files` | The files it runs, or `null` when it does not name them. |
 | `routeCount` | The number of files its route is weighed by, or `null`. |
 | `size` | What its workers follow from: `count`, `wide`, `below`, and the policy's worker keys `small` and `large`. |

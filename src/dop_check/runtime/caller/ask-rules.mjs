@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { REMOTE_FAILED_EXIT } from "../runner/remote-result.mjs";
 import { adapterOf, frameworkOf } from "../runner/adapters.mjs";
+import { isCommand } from "./find-project.mjs";
 import { FORMAT_VERSION, readFormat } from "../runner/run-format.mjs";
 import { assertIntent } from "../runner/run-intent.mjs";
 
@@ -41,6 +42,10 @@ function knownPlan(plan) {
   if ("answer" in plan) return plan;
   frameworkOf(plan.adapter);
   for (const part of plan.parts) adapterOf(part.adapter);
+  if (plan.serve && !isCommand(plan.serve))
+    throw new Error("«serve» is a command, one text for each word");
+  if (plan.serve && plan.adapter === null)
+    throw new Error("a script of the project's own starts its server itself");
   if (plan.intent) {
     assertIntent(plan.intent);
     if (plan.adapter === null)

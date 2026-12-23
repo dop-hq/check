@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -11,12 +11,14 @@ import { join } from "node:path";
 import process from "node:process";
 import { pathToFileURL } from "node:url";
 
-import { frameworkOf } from "./adapters.mjs";
+import { adapterOf, frameworkOf } from "./adapters.mjs";
 import { appendFlaky, ledgerPath } from "./flaky-ledger.mjs";
 import { noRetry } from "./machine-switches.mjs";
 import { retryProgressFile } from "./reporter-counter.mjs";
 import { checkIntent, retriable } from "./run-intent.mjs";
 import { noteIntent } from "./run-result.mjs";
+import { runServed } from "./serve-tests.mjs";
+import { startChild } from "./start-child.mjs";
 
 /**
  * The isolated retry of a run's reds. After a run is red, each unit with a red test runs once more
@@ -261,9 +263,16 @@ export async function runRetried({
 }) {
   if (!intent && (noRetry(env) || framework.owned(env))) return start({});
   const dir = mkdtempSync(join(tmpdir(), "dop-check-outcome-"));
+  let signalled = false;
+  const onSignal = () => {
+    signalled = true;
+  };
+  for (const s of SIGNALS) process.on(s, onSignal);
   try {
     const own = framework.leaves({ dir, runDir });
     const code = await start(own.env);
+    // A signal ends the run, not one command of it.
+    if (signalled) return code || 1;
     if (code === 0 && !intent) return 0;
     // Without an outcome the run died before it ended, and nothing is retried.
     const outcome = framework.outcome(own.file);
@@ -272,6 +281,7 @@ export async function runRetried({
       outcome:
         code === 0 ? null : intent ? retriable(intent, outcome) : outcome,
       run: async (unit) => {
+        if (signalled) return false;
         alone += 1;
         const place = join(dir, `alone-${String(alone)}`);
         mkdirSync(place);
@@ -301,35 +311,44 @@ export async function runRetried({
     );
     return check.holds ? 0 : code || 1;
   } finally {
+    for (const s of SIGNALS) process.off(s, onSignal);
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
+/** The signals that end a run. */
+const SIGNALS = /** @type {const} */ (["SIGINT", "SIGTERM", "SIGHUP"]);
+
 /** The outcome of a run that should have left one and did not. @type {Outcome} */
 const NOTHING_RAN = { ended: false, problems: [], tests: [] };
 
-/** The flag of this file that carries a call's intent. */
-const INTENT_FLAG = "--intent=";
+/**
+ * What stands around the tests of a run.
+ *
+ * @typedef {object} Around
+ * @property {import("./run-intent.mjs").Intent} [intent] - What the call expects of their result
+ * @property {string[]} [serve] - The command that gets them their server
+ */
+
+/** The flag of this file that carries {@link Around}. */
+const AROUND_FLAG = "--around=";
 
 /**
  * A run of a framework with its isolated retry, as one command for Node on a target.
  *
  * @param {string} adapter - The framework's name in the plan
  * @param {string[]} argv - Its script and arguments
- * @param {{ configured: boolean, dir: string, intent?: import("./run-intent.mjs").Intent | null }} options -
- *   Whether its config reads the environment itself, the folder of the runner files there, and what
- *   the call expects of its result
+ * @param {{ configured: boolean, dir: string } & Around} options - Whether its config reads the
+ *   environment itself, the folder of the runner files there, and what stands around the tests
  * @returns {string[]} The arguments
  */
-export function retriedCommand(
-  adapter,
-  argv,
-  { configured, dir, intent = null },
-) {
+export function retriedCommand(adapter, argv, { configured, dir, ...around }) {
   return [
     join(dir, "retry.mjs"),
     adapter,
-    ...(intent ? [`${INTENT_FLAG}${JSON.stringify(intent)}`] : []),
+    ...(Object.keys(around).length > 0
+      ? [`${AROUND_FLAG}${JSON.stringify(around)}`]
+      : []),
     ...(configured ? [] : ["--launch"]),
     ...(frameworkOf(adapter)?.command(argv, {
       configured: true,
@@ -339,52 +358,50 @@ export function retriedCommand(
   ];
 }
 
-/**
- * Start a command with inherited stdio.
- *
- * @param {string[]} argv - Command and arguments
- * @param {NodeJS.ProcessEnv} env - Its environment
- * @returns {Promise<number>} Its exit code (1 when it cannot start)
- */
-function startInherited([command = "", ...args], env) {
-  return new Promise((resolve) => {
-    const child = spawn(command, args, { env, stdio: "inherit" });
-    child.on("error", () => resolve(1));
-    child.on("exit", (code) => resolve(code ?? 1));
-  });
-}
-
-// The body of a test run on a target: `node retry.mjs <adapter> [--intent=<json>] [--launch] <script>
+// The body of a test run on a target: `node retry.mjs <adapter> [--around=<json>] [--launch] <script>
 // <args…>`. `--launch` stands for a project whose config knows nothing of `dop check`.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const [adapter = "", ...own] = process.argv.slice(2);
   const framework = frameworkOf(adapter);
   if (!framework) throw new Error("no framework named");
-  const said = own[0]?.startsWith(INTENT_FLAG) ? own.shift() : undefined;
+  const said = own[0]?.startsWith(AROUND_FLAG) ? own.shift() : undefined;
+  /** @type {Around} */
+  const around = said ? JSON.parse(said.slice(AROUND_FLAG.length)) : {};
   const configured = own[0] !== "--launch";
   const argv = configured ? own : own.slice(1);
+  const cwd = process.cwd();
+  const runDir = process.env["DOP_CHECK_RUN_DIR"] ?? "";
+  const write = (/** @type {string} */ text) => process.stderr.write(text);
+  const node = (
+    /** @type {string[]} */ args,
+    /** @type {NodeJS.ProcessEnv} */ env,
+  ) => startChild({ command: process.execPath, args, cwd, env, name: adapter });
   process.exit(
-    await runRetried({
-      framework,
-      start: (extra) =>
-        startInherited(
-          [
-            process.execPath,
-            ...framework.command(argv, { configured, counted: false }),
-          ],
-          { ...process.env, ...extra },
-        ),
-      retry: (unit, env) =>
-        startInherited(
-          [
-            process.execPath,
-            ...framework.alone(argv, unit.select, { configured }),
-          ],
+    await runServed(
+      {
+        serve: around.serve,
+        cwd,
+        env: process.env,
+        workersEnv: adapterOf(adapter).workers?.env,
+        runDir,
+        write,
+      },
+      (env) =>
+        runRetried({
+          framework,
+          start: (extra) =>
+            node(framework.command(argv, { configured, counted: false }), {
+              ...env,
+              ...extra,
+            }),
+          retry: (unit, aloneEnv) =>
+            node(framework.alone(argv, unit.select, { configured }), aloneEnv),
           env,
-        ),
-      intent: said ? JSON.parse(said.slice(INTENT_FLAG.length)) : null,
-      sha: shaOf(process.cwd()),
-      runDir: process.env["DOP_CHECK_RUN_DIR"] ?? "",
-    }),
+          intent: around.intent ?? null,
+          sha: shaOf(cwd),
+          runDir,
+          write,
+        }),
+    ),
   );
 }

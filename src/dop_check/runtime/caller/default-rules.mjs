@@ -3,6 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { USAGE_EXIT } from "./ask-rules.mjs";
+import { findProject } from "./find-project.mjs";
 import { selectRelated } from "./select-related.mjs";
 import { literally, piecesOf } from "../runner/playwright-args.mjs";
 import { FORMAT_VERSION, readFormat } from "../runner/run-format.mjs";
@@ -148,7 +149,7 @@ function asFilter(word, { cwd, folder }) {
 /**
  * A plan of these rules: what every kind of theirs shares.
  *
- * @param {Pick<import("../runner/run-format.mjs").RunPlan, "kind" | "call" | "argv" | "adapter" | "intent" | "files" | "size" | "parts">} own -
+ * @param {Pick<import("../runner/run-format.mjs").RunPlan, "kind" | "call" | "argv" | "adapter" | "intent" | "serve" | "files" | "size" | "parts">} own -
  *   What this one says
  * @param {{ folder: string, root: string }} places - The project's folder and the checkout's root
  * @returns {Plan} The plan
@@ -251,6 +252,7 @@ function planE2e({ call, intent, given }, places) {
       argv: [script, "test", ...args],
       adapter: "playwright",
       intent,
+      serve: findProject(places.folder).serve,
       files,
       size: {
         count: files?.length ?? null,

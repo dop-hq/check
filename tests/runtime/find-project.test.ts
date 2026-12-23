@@ -45,6 +45,8 @@ describe("the project a call is made in", () => {
     [{ rule: ["x"] }, /unknown keys: rule/],
     [{ rules: "node rules.mjs" }, /«rules» is a command/],
     [{ rules: [] }, /«rules» is a command/],
+    [{ serve: "node serve.mjs" }, /«serve» is a command/],
+    [{ rules: ["x"], serve: ["y"] }, /names «serve» in its plans/],
     ["{", /is no JSON/],
     ["[]", /holds no object/],
   ])("refuses the config %j", (value, said) => {

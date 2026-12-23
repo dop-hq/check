@@ -54,6 +54,8 @@ export const FORMAT_VERSION = 2;
  * @property {{ here: boolean, there: boolean }} wrap - Where the caller wraps the body to leave a `run.json`
  * @property {import("./run-intent.mjs").Intent | null} [intent] - What the call expects of its result; only
  *   with an `adapter`, whose outcome is held against it
+ * @property {string[] | null} [serve] - The command that gets the tests their server (`serve-tests.mjs`),
+ *   started in the body's folder; only with an `adapter`, whose tests it runs beside
  * @property {string[] | null} files - The files it runs, null when it does not name them
  * @property {number | null} routeCount - The files its route is weighed by
  * @property {PlanSize} size - What its workers follow from

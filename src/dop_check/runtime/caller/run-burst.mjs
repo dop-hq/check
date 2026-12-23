@@ -10,7 +10,7 @@ import {
 import { devNull } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import process from "node:process";
-import { bodyArgs, bodySpec, intentOf } from "./body-command.mjs";
+import { aroundOf, bodyArgs, bodySpec } from "./body-command.mjs";
 import { snapshot } from "./checkout-state.mjs";
 import { ADAPTERS, adapterOf } from "../runner/adapters.mjs";
 import { LANES_ENV } from "../runner/file-feed.mjs";
@@ -149,14 +149,14 @@ function settleStream(folder) {
  * machine's paths. It starts in the plan's project folder.
  *
  * @param {string[]} argv - The plan's `sentArgv`, its script relative to the root
- * @param {{ root: string } & Pick<import("../runner/run-format.mjs").RunPlan, "project" | "adapter" | "configured" | "intent" | "files">} call -
+ * @param {{ root: string } & Pick<import("../runner/run-format.mjs").RunPlan, "project" | "adapter" | "configured" | "intent" | "serve" | "files">} call -
  *   The repo root, the project folder in it, and the framework the script is: its reds are then
- *   retried and held against the call's intent there
+ *   retried and held against the call's intent there, with their server beside them
  * @returns {string[]} The command
  */
 function remoteBody(
   [script = "", ...args],
-  { root, project, adapter, configured, intent, files },
+  { root, project, adapter, configured, ...plan },
 ) {
   const argv = [
     relative(project, script),
@@ -170,7 +170,7 @@ function remoteBody(
       ? retriedCommand(adapter, argv, {
           configured,
           dir: shipRunner().dir,
-          ...intentOf({ intent, files }),
+          ...aroundOf(plan),
         })
       : argv),
   ];

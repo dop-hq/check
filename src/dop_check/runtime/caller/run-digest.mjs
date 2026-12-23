@@ -372,12 +372,12 @@ export function digestText({
   if (facts.parts) out.push(partsLine(facts.parts, facts.place));
   out.push(
     facts.parts
-      ? `result: exit ${String(code)} · ${min(wallMs)} min · slot waited ${min(waitedMs)} min`
+      ? `result: exit ${String(code)}${facts.outcome === "error" ? " · outcome error" : ""} · ${min(wallMs)} min · slot waited ${min(waitedMs)} min`
       : `result: exit ${String(code)}${facts.outcome ? ` · outcome ${facts.outcome}` : ""}${counts.map((c) => ` · ${c}`).join("")} · ${min(wallMs)} min · slot waited ${min(waitedMs)} min`,
   );
   out.push(...lines);
   if (check) out.push(...intentLines(facts.intent ?? "unknown", check, all));
-  for (const note of ["SUITE ERROR", "FLAKY LEDGER ERROR"]) {
+  for (const note of ["SUITE ERROR", "SERVE ERROR", "FLAKY LEDGER ERROR"]) {
     const found = lineWith(log, new RegExp(`^${note}`));
     if (found) out.push(found);
   }
