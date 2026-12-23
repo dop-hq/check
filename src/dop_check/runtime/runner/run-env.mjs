@@ -62,6 +62,22 @@ function attempt(fn) {
 }
 
 /**
+ * {@link attempt} for a probe that answers later: a module that is not installed, or a config that
+ * throws, rejects.
+ *
+ * @template T
+ * @param {() => Promise<T>} fn - Probe
+ * @returns {Promise<T | null>} Its result, null on any error or undefined
+ */
+async function attemptLater(fn) {
+  try {
+    return (await fn()) ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * @param {string} path - File to read
  * @returns {string | null} Contents or null
  */
@@ -94,9 +110,10 @@ function out(cmd, args, cwd) {
  * @returns {string[]} The flags, selection flags (`-g`) left out
  */
 function cliOverrides(args) {
+  /** @type {string[]} */
   const found = [];
   for (let i = 0; i < args.length; i += 1) {
-    const [flag, inline] = args[i].split(/=(.*)/s);
+    const [flag = "", inline] = (args[i] ?? "").split(/=(.*)/s);
     if (!flag.startsWith("-")) continue;
     if (SELECTION_FLAGS.has(flag)) {
       if (inline === undefined) i += 1;
@@ -118,7 +135,7 @@ function cliOverrides(args) {
  */
 function overrideValue(overrides, names) {
   for (const entry of overrides) {
-    const [flag, ...value] = entry.split(" ");
+    const [flag = "", ...value] = entry.split(" ");
     if (names.includes(flag) && value.length) return value.join(" ");
   }
   return null;
@@ -220,7 +237,8 @@ async function playwrightBlock(cwd, overrides) {
     .find((f) => existsSync(f));
   /** @type {any} */
   const config = file
-    ? ((await attempt(() => import(pathToFileURL(file).href)))?.default ?? {})
+    ? ((await attemptLater(() => import(pathToFileURL(file).href)))?.default ??
+      {})
     : {};
   const num = (/** @type {string | null} */ v) =>
     v === null ? null : Number(v);
@@ -306,8 +324,12 @@ export function reconcilePlaywright(playwright, report) {
   }
 }
 
-/** The config names Vitest looks for, in its order; the repo's are all `.mts`. */
-const VITEST_CONFIGS = ["vitest.config.mts", "vitest.config.ts"];
+/** The config names Vitest looks for, its own before Vite's. */
+const VITEST_CONFIGS = ["vitest", "vite"].flatMap((name) =>
+  ["ts", "mts", "cts", "js", "mjs", "cjs"].map(
+    (ext) => `${name}.config.${ext}`,
+  ),
+);
 
 /**
  * The Vitest block, resolved through Vitest's own config loader; defaults are
@@ -319,19 +341,16 @@ const VITEST_CONFIGS = ["vitest.config.mts", "vitest.config.ts"];
  */
 async function vitestBlock(cwd, overrides) {
   /** @type {any} */
-  const resolved = await attempt(async () => {
+  const resolved = await attemptLater(async () => {
     const local = findUp(cwd, "node_modules/vitest/dist/node.js");
-    // Outside a checkout the repo's own Vitest answers (a bare name, not a path under the cwd).
-    const { resolveConfig } = await import(
-      local ? pathToFileURL(local).href : "vitest/node"
-    );
+    if (!local) return null;
+    const { resolveConfig } = await import(pathToFileURL(local).href);
     const file = VITEST_CONFIGS.map((name) => join(cwd, name)).find(existsSync);
     if (!file) return (await resolveConfig({ root: cwd })).test;
     // Vitest 5 resolves every project along with the root, which takes seconds; the root's own
     // values are all this block holds.
     const { loadConfigFromFile } = await import(
-      pathToFileURL(createRequire(local ?? import.meta.url).resolve("vite"))
-        .href
+      pathToFileURL(createRequire(local).resolve("vite")).href
     );
     const loaded = await loadConfigFromFile(
       { command: "serve", mode: "test" },
@@ -396,11 +415,11 @@ export async function collectEnv(options) {
     pnpm_version: out("pnpm", ["-v"], repo),
     playwright:
       runner === "playwright"
-        ? ((await attempt(() => playwrightBlock(cwd, overrides))) ?? null)
+        ? await attemptLater(() => playwrightBlock(cwd, overrides))
         : null,
     vitest:
       runner === "vitest"
-        ? ((await attempt(() => vitestBlock(cwd, overrides))) ?? null)
+        ? await attemptLater(() => vitestBlock(cwd, overrides))
         : null,
     cli_overrides: overrides,
     env_vars: Object.fromEntries(

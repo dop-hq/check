@@ -57,35 +57,81 @@ function vitestScript(folder, root) {
   }
 }
 
+/** Vitest's flags whose next argument is their value; any other flag takes one only after `=`. */
+const VALUE_FLAGS = new Set([
+  "-c",
+  "--config",
+  "--dir",
+  "--environment",
+  "--exclude",
+  "--maxWorkers",
+  "--outputFile",
+  "--pool",
+  "--project",
+  "-r",
+  "--reporter",
+  "--retry",
+  "--root",
+  "--shard",
+  "-t",
+  "--testNamePattern",
+  "--testTimeout",
+]);
+
+/** Flags that leave the selection of tests as it is. */
+const SELECTS_NOTHING =
+  /^--(?:reporter|outputFile|bail|silent|no-|coverage|maxWorkers|retry|testTimeout)/;
+
 /**
  * The arguments of a call as Vitest reads them in the project's folder: a file named from the
  * caller's folder is named from there.
  *
  * @param {string[]} args - The arguments
  * @param {{ cwd: string, folder: string }} places - The caller's folder and the project's
- * @returns {{ args: string[], files: string[], open: boolean }} The arguments, the files among them,
- *   and whether something else than files and flags selects the tests
+ * @returns {{ flags: string[], files: string[], words: string[], narrowed: boolean }} The flags with
+ *   their values, the files of the project, every other word (a filter for Vitest) as the caller
+ *   wrote it, and whether a flag selects tests too
  */
 function readArgs(args, { cwd, folder }) {
   /** @type {string[]} */
+  const flags = [];
+  /** @type {string[]} */
   const files = [];
-  let open = false;
-  const read = args.map((arg) => {
+  /** @type {string[]} */
+  const words = [];
+  let narrowed = false;
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i] ?? "";
     if (arg.startsWith("-")) {
-      if (!/^--(?:reporter|bail|silent|no-|coverage)/.test(arg)) open = true;
-      return arg;
+      flags.push(arg);
+      if (!SELECTS_NOTHING.test(arg)) narrowed = true;
+      const value = args[i + 1];
+      if (VALUE_FLAGS.has(arg) && value !== undefined) {
+        flags.push(value);
+        i += 1;
+      }
+      continue;
     }
     const file = resolve(cwd, arg);
-    const own = relative(folder, file).split(sep).join("/");
-    if (!existsSync(file) || own.startsWith("..")) {
-      open = true;
-      return arg;
-    }
-    if (statSync(file).isFile()) files.push(own);
-    else open = true;
-    return own;
-  });
-  return { args: read, files, open };
+    if (existsSync(file) && statSync(file).isFile())
+      files.push(relative(folder, file).split(sep).join("/"));
+    else words.push(arg);
+  }
+  return { flags, files, words, narrowed };
+}
+
+/**
+ * A word of a `test` call as Vitest filters by it in the project's folder.
+ *
+ * @param {string} word - The word: a folder, or part of a path
+ * @param {{ cwd: string, folder: string }} places - The caller's folder and the project's
+ * @returns {string} The folder as the project names it, any other word as it is
+ */
+function asFilter(word, { cwd, folder }) {
+  const path = resolve(cwd, word);
+  return existsSync(path)
+    ? relative(folder, path).split(sep).join("/") || word
+    : word;
 }
 
 /**
@@ -112,14 +158,22 @@ export function planCall([kind = "", ...given], { folder, root, cwd }) {
       `Vitest is not installed in ${folder}, and the project names no rules in dop-check.json`,
     );
 
-  const { args, files, open } = readArgs(given, { cwd, folder });
+  const { flags, files, words, narrowed } = readArgs(given, { cwd, folder });
   /** @type {string[]} */
-  let vitest = ["run", ...args];
-  let count = files.length > 0 && !open ? files.length : null;
-  let named = count === null ? null : files;
+  let vitest = [
+    "run",
+    ...flags,
+    ...files,
+    ...words.map((word) => asFilter(word, { cwd, folder })),
+  ];
+  const named =
+    kind === "test" && files.length > 0 && words.length === 0 && !narrowed
+      ? files
+      : null;
   let notice = "";
   if (kind === "related") {
-    const flags = args.filter((arg) => !files.includes(arg));
+    if (words.length > 0)
+      return answer(USAGE_EXIT, `related takes files; ${words[0]} is none`);
     const selected =
       files.length > 0
         ? { files, whole: null, base: null }
@@ -140,9 +194,8 @@ export function planCall([kind = "", ...given], { folder, root, cwd }) {
         ...flags,
         ...selected.files,
       ];
-    count = null;
-    named = null;
   }
+  const count = named?.length ?? null;
   const argv = [script, ...vitest];
   if (notice) process.stderr.write(`${notice}\n`);
   return {
@@ -191,7 +244,9 @@ export function settleCall({ plan, code, record }) {
     version: FORMAT_VERSION,
     stamp: null,
     log: [],
-    digest: none ? [`${plan.kind}: no test reaches these files; nothing was tested`] : [],
+    digest: none
+      ? [`${plan.kind}: no test reaches these files; nothing was tested`]
+      : [],
   };
 }
 

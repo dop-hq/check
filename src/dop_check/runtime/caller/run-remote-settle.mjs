@@ -21,7 +21,12 @@ import {
   TREE_FILE,
   taskFolder,
 } from "../runner/remote-result.mjs";
-import { countsOf, readNotes, runResult, writeRunJson } from "../runner/run-result.mjs";
+import {
+  countsOf,
+  readNotes,
+  runResult,
+  writeRunJson,
+} from "../runner/run-result.mjs";
 import { SLOT_WAIT_EXIT } from "../runner/run-limits.mjs";
 import { worktreeTree } from "../runner/worktree-tree.mjs";
 
@@ -89,7 +94,7 @@ function mergeRunLedger(folder, env) {
 }
 
 /**
- * The runner's parts as this machine records them: on RWX.
+ * The runner's parts as this machine records them: on the target.
  *
  * @param {Record<string, any> | null} meta - The `run.json` that came home
  * @param {PlanPart | undefined} main - The part a runner's verdict stands for when it noted none
@@ -100,18 +105,17 @@ function mergeRunLedger(folder, env) {
 function runnerParts(meta, main, code, folder) {
   const parts = Array.isArray(meta?.["parts"]) ? meta["parts"] : null;
   if (parts)
-    return parts.map((/** @type {any} */ p) => ({ ...p, where: "rwx" }));
+    return parts.map((/** @type {any} */ p) => ({ ...p, where: "target" }));
   if (!main) return [];
   // No verdict and no record: the run never started there, so nothing is red.
   if (!meta && code === REMOTE_FAILED_EXIT)
-    return [{ name: main.name, where: "rwx", result: "not-run" }];
+    return [{ name: main.name, where: "target", result: "not-run" }];
   return [
     {
       name: main.name,
-      where: "rwx",
+      where: "target",
       result: code === 0 ? "green" : "red",
-      // A body that leaves its own record leaves its own report beside it.
-      ...(adapterOf(main.adapter).records ? (countsOf(folder) ?? {}) : {}),
+      ...(countsOf(folder) ?? {}),
     },
   ];
 }
@@ -149,7 +153,7 @@ function partsHome({ plan, meta, sentCode, folder, here, beside }) {
   ];
   if (!plan.takesParts) return { remote: ran, local: [] };
   const noted = beside ? readNotes(join(folder, HERE_DIR)).parts : [];
-  /** @type {(names: string[], from: Part[], where: "here" | "rwx") => Part[]} */
+  /** @type {(names: string[], from: Part[], where: "here" | "target") => Part[]} */
   const complete = (names, from, where) =>
     [
       ...from.filter((p) => names.includes(p.name)),
@@ -161,7 +165,7 @@ function partsHome({ plan, meta, sentCode, folder, here, beside }) {
     remote: complete(
       sent.map((p) => p.name),
       ran,
-      "rwx",
+      "target",
     ),
     // A local part that never started (it got no workers in time) ran none of its parts.
     local: complete([...here], noted, "here"),
@@ -271,7 +275,7 @@ export function settleRemote({
     folder,
     {
       ...runResult({
-        place: { at: beside ? "split" : "rwx", address },
+        place: { at: beside ? "split" : "target", address },
         parts,
         ...(settled?.stamp ? { stamp: settled.stamp } : {}),
       }),

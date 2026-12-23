@@ -81,7 +81,7 @@ export const FORMAT_VERSION = 2;
  *
  * @typedef {object} Part
  * @property {string} name - Which part
- * @property {"here" | "rwx"} [where] - Where it ran, set when the run is recorded
+ * @property {"here" | "target"} [where] - Where it ran, set when the run is recorded
  * @property {"green" | "red" | "skipped" | "not-run"} result - How it ended
  * @property {string} [by] - The call's flag or the machine's switch that skipped it, when one did
  * @property {number} [passed] - Tests that passed, when counted

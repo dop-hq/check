@@ -28,22 +28,26 @@ export function fileEventsFile(file) {
 
 /** Collects the events of one Vitest run; a new file list starts over. */
 export class FileFeed {
-  constructor() {
-    this.rest = "";
-    this.reset([]);
-  }
+  rest = "";
+  /** @type {string[]} */
+  list = [];
+  workers = 1;
+  /** @type {Map<string, number>} Running file → its start in ms */
+  running = new Map();
+  /** @type {Map<string, { at: number, tests: number, ms: number | null, red: number }>} */
+  ended = new Map();
+  /** @type {RedFile[]} */
+  reds = [];
+  /** @type {number | null} When the first file started, in ms */
+  since = null;
 
   /** @param {string[]} list - The run's files @param {number} [workers] - How many run at once at most */
   reset(list, workers = 1) {
     this.list = list;
     this.workers = workers;
-    /** @type {Map<string, number>} Running file → its start in ms */
     this.running = new Map();
-    /** @type {Map<string, { at: number, tests: number, ms: number | null, red: number }>} */
     this.ended = new Map();
-    /** @type {RedFile[]} */
     this.reds = [];
-    /** @type {number | null} When the first file started, in ms */
     this.since = null;
   }
 

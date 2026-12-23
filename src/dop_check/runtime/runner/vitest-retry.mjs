@@ -309,7 +309,10 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
         ),
       retry: (file) =>
         startInherited(
-          [process.execPath, ...vitestAdapter.alone(argv, file, { configured })],
+          [
+            process.execPath,
+            ...vitestAdapter.alone(argv, file, { configured }),
+          ],
           retryEnv(process.env),
         ),
       sha: shaOf(process.cwd()),

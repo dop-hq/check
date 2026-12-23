@@ -15,10 +15,7 @@ export function readCall(argv, byDefault = false) {
   const own = argv.slice(0, stop);
   const has = (/** @type {string} */ flag) => own.includes(flag);
   return {
-    call: [
-      ...own.filter((a) => !FLAGS.includes(a)),
-      ...argv.slice(stop),
-    ],
+    call: [...own.filter((a) => !FLAGS.includes(a)), ...argv.slice(stop)],
     digest: has("--digest") || (byDefault && !has("--log")),
     ignoreSlots: has("--ignore-slots"),
     fresh: has("--fresh"),

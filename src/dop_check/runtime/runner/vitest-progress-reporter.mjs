@@ -59,7 +59,11 @@ export default class ProgressReporter {
 
   /**
    * A file's key: the lane of its project, `unit` for one without a lane of its own, and its path.
-   * Vitest adds the browser to a browser project's name (`pergament-browser (chromium)`).
+   * Vitest adds the browser to a browser project's name (`ui (chromium)`).
+   *
+   * @param {string | undefined} project - The file's project
+   * @param {string} path - Its absolute path
+   * @returns {string} The key
    */
   keyOf(project = "", path) {
     const [, lane = "unit"] =
@@ -69,6 +73,7 @@ export default class ProgressReporter {
     return `${lane}:${relative(process.cwd(), path).split(sep).join("/")}`;
   }
 
+  /** @param {boolean} force - Write even when the last write is a moment ago */
   write(force) {
     const now = Date.now();
     if (!this.file || (!force && now - this.last < 1000)) return;
@@ -92,6 +97,7 @@ export default class ProgressReporter {
     }
   }
 
+  /** @param {Record<string, unknown>} event - What happened */
   event(event) {
     if (!this.file) return;
     try {
@@ -104,6 +110,7 @@ export default class ProgressReporter {
     }
   }
 
+  /** @param {ReadonlyArray<import("vitest/node").TestSpecification>} specifications - The run's files */
   onTestRunStart(specifications) {
     this.done = 0;
     this.total = specifications.length;
@@ -120,17 +127,20 @@ export default class ProgressReporter {
     this.write(true);
   }
 
+  /** @param {import("vitest/node").TestModule} testModule - A file about to start */
   onTestModuleQueued(testModule) {
     const key = this.keyOf(testModule.project?.name, testModule.moduleId);
     this.started.set(key, Date.now());
     this.event({ start: key });
   }
 
+  /** @param {import("vitest/node").TestCase} testCase - A test that ended */
   onTestCaseResult(testCase) {
     this.tests += 1;
     if (testCase?.result?.()?.state === "failed") this.redTests += 1;
   }
 
+  /** @param {import("vitest/node").TestModule} testModule - A file that ended */
   onTestModuleEnd(testModule) {
     this.done += 1;
     const red = testModule?.state?.() === "failed";
@@ -139,6 +149,7 @@ export default class ProgressReporter {
     this.write(this.done >= this.total);
   }
 
+  /** @param {import("vitest/node").TestModule} testModule - A file that ended @param {boolean} red - It failed */
   ended(testModule, red) {
     const key = this.keyOf(testModule.project?.name, testModule.moduleId);
     const cases = [...(testModule.children?.allTests?.() ?? [])];
@@ -167,5 +178,8 @@ export default class ProgressReporter {
 
 /** @param {string | undefined} text - An error's message @returns {string} Its first line, cut */
 function firstLine(text) {
-  return (text ?? "").trim().split("\n")[0].slice(0, 160);
+  return (text ?? "")
+    .trim()
+    .replace(/\n[^]*$/, "")
+    .slice(0, 160);
 }

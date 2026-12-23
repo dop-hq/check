@@ -89,7 +89,7 @@ startRunMeta({
   command: command.join(" "),
   filter: null,
   specs: [],
-  workers: childEnv[WORKERS_ENV] || "80%",
+  workers: childEnv[WORKERS_ENV] || null,
   cwd: process.cwd(),
   unmeasured: ["lock_wait", "setup", "webserver_start", "teardown"],
   finalize: (code) => {

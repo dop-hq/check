@@ -39,9 +39,6 @@ export const KEPT_FILE = "progress.json";
 /** The run folder's file a body here leaves its start in, in ms: until then the run waited. */
 export const BODY_AT_FILE = "body-at.txt";
 
-/** The suffix of a history key of runs on RWX that names no target. */
-const REMOTE_KEY_SUFFIX = "-rwx";
-
 /** How often the counts are read here, in ms. */
 export const HERE_TICK_MS = 1000;
 
@@ -96,8 +93,8 @@ export function burstKey(label, target) {
 }
 
 /**
- * What a run is measured against: the last green run on the same target, else the last on RWX,
- * else the last here, cut to the parts it runs.
+ * What a run is measured against: the last green run on the same target, else the last
+ * here, cut to the parts it runs.
  *
  * @param {History} history - The stored runs
  * @param {string} label - The run's label
@@ -107,9 +104,7 @@ export function burstKey(label, target) {
  */
 export function yardstick(history, label, target, own = null) {
   const past = target
-    ? (history[burstKey(label, target)] ??
-      history[`${label}${REMOTE_KEY_SUFFIX}`] ??
-      history[label])
+    ? (history[burstKey(label, target)] ?? history[label])
     : history[label];
   const cut = own ? cutPast(past, own) : past;
   return cut

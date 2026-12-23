@@ -85,7 +85,9 @@ function proc(path) {
  *   The snapshot
  */
 function loadSnapshot() {
-  const [l1, l5, l15] = (proc("/proc/loadavg") ?? "").split(" ").map(Number);
+  const [l1 = NaN, l5 = NaN, l15 = NaN] = (proc("/proc/loadavg") ?? "")
+    .split(" ")
+    .map(Number);
   const avail = /^MemAvailable:\s+(\d+)/m.exec(proc("/proc/meminfo") ?? "");
   return {
     load1: Number.isFinite(l1) ? l1 : null,
@@ -179,7 +181,7 @@ function lockHolder(lockDir) {
  * Nothing in here may fail the run: every probe falls back to null.
  *
  * @param {{ runDir: string, kind: string, command: string, filter: string | null,
- *   specs: string[], workers: number, cwd: string, lockDir?: string,
+ *   specs: string[], workers: number | string | null, cwd: string, lockDir?: string,
  *   finalize?: (exitCode: number) => Record<string, unknown>,
  *   unmeasured?: string[], env?: Record<string, unknown> }} options - What the run is
  * @returns {{ phase: (name: string) => void,

@@ -108,6 +108,40 @@ function readCounts(file) {
 
 /** Reads a run's output line by line and counts what finished. */
 export class Tracker {
+  rest = "";
+  /** @type {Set<string>} */
+  turboStarted = new Set();
+  /** @type {Map<string, { since: number, active: number }>} Non-cached turbo tasks with start and last output time */
+  turboRunning = new Map();
+  /** @type {number | null} */
+  turboTotal = null;
+  /** @type {number | null} */
+  turboFinished = null;
+  turboRed = 0;
+  /** @type {number | null} */
+  e2eTotal = null;
+  /** @type {Map<string, boolean>} e2e test number → its last result was red */
+  e2eDone = new Map();
+  /** @type {Map<string, { file: string, name: string, at: number }>} The red e2e tests by number */
+  e2eReds = new Map();
+  /**
+   * The runner's isolated retries of red e2e tests,
+   * each its own Playwright run, counted apart from the run's tests.
+   *
+   * @type {{ total: number, runs: number, done: Map<string, boolean> } | null}
+   */
+  e2eRetry = null;
+  /** The next `Running N tests` line is a retry's. */
+  e2eRetryNext = false;
+  /** The test lines now are a retry's. */
+  e2eInRetry = false;
+  /** @type {Record<string, PartTime>} */
+  times = {};
+  /** @type {Record<string, string>} */
+  counts = {};
+  /** @type {VitestCounts | null} The last counts the reporter's file held */
+  vitestRead = null;
+
   /**
    * @param {string | null} [vitestFile] - The Vitest reporter's progress file
    * @param {() => number} [clock] - The clock the part times are read from
@@ -115,43 +149,24 @@ export class Tracker {
   constructor(vitestFile = null, clock = Date.now) {
     this.vitestFile = vitestFile;
     this.clock = clock;
-    this.reset();
   }
 
   /** Forget every count: what is fed next is counted as a run of its own. */
   reset() {
     this.rest = "";
-    /** @type {Set<string>} */
     this.turboStarted = new Set();
-    /** @type {Map<string, { since: number, active: number }>} Non-cached turbo tasks with start and last output time */
     this.turboRunning = new Map();
-    /** @type {number | null} */
     this.turboTotal = null;
-    /** @type {number | null} */
     this.turboFinished = null;
     this.turboRed = 0;
-    /** @type {number | null} */
     this.e2eTotal = null;
-    /** @type {Map<string, boolean>} e2e test number → its last result was red */
     this.e2eDone = new Map();
-    /** @type {Map<string, { file: string, name: string, at: number }>} The red e2e tests by number */
     this.e2eReds = new Map();
-    /**
-     * The runner's isolated retries of red e2e tests,
-     * each its own Playwright run, counted apart from the run's tests.
-     *
-     * @type {{ total: number, runs: number, done: Map<string, boolean> } | null}
-     */
     this.e2eRetry = null;
-    /** The next `Running N tests` line is a retry's. */
     this.e2eRetryNext = false;
-    /** The test lines now are a retry's. */
     this.e2eInRetry = false;
-    /** @type {Record<string, PartTime>} */
     this.times = {};
-    /** @type {Record<string, string>} */
     this.counts = {};
-    /** @type {VitestCounts | null} The last counts the reporter's file held */
     this.vitestRead = null;
   }
 
@@ -376,7 +391,7 @@ export function tailInto(file, tracker) {
 
 /**
  * The totals and times of the last comparable run, per run label, and for a remote run the cpus
- * of the RWX runner it ran on.
+ * of the runner it ran on.
  *
  * @typedef {Record<string, { wallMs: number, cpus?: number, parts: Record<string, { total: number, ms: number }> }>} History
  */
@@ -401,7 +416,7 @@ export function loadHistory(env) {
  * @param {number} wallMs - How long it ran
  * @param {Snapshot} snapshot - Its last counts
  * @param {Record<string, number>} spans - Per part, ms from first to last change
- * @param {{ cpus?: number }} [ran] - What it ran on: the RWX runner's cpus
+ * @param {{ cpus?: number }} [ran] - What it ran on: the runner's cpus
  */
 export function saveHistory(env, key, wallMs, snapshot, spans, ran = {}) {
   /** @type {History[string]["parts"]} */

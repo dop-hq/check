@@ -60,10 +60,7 @@ export function launchArgs([command = "run", ...args], env, dir) {
       : []),
     // An output file the call names is its own report's.
     ...(runDir && !args.some((a) => /^--outputFile(?:[.=]|$)/.test(a))
-      ? [
-          "--reporter=json",
-          `--outputFile.json=${join(runDir, "results.json")}`,
-        ]
+      ? ["--reporter=json", `--outputFile.json=${join(runDir, "results.json")}`]
       : []),
   ];
   const usual =
@@ -89,7 +86,11 @@ export const vitestAdapter = {
       ? [...argv, `--reporter=${join(dir, "vitest-progress-reporter.mjs")}`]
       : argv;
   },
-  alone([vitest = "", , ...args], file, { configured, dir = import.meta.dirname }) {
+  alone(
+    [vitest = "", , ...args],
+    file,
+    { configured, dir = import.meta.dirname },
+  ) {
     return [
       ...(configured ? [] : [join(dir, LAUNCHER)]),
       vitest,
@@ -102,7 +103,11 @@ export const vitestAdapter = {
     return [
       join(dir, "vitest-retry.mjs"),
       ...(configured ? [] : ["--launch"]),
-      ...vitestAdapter.command(argv, { configured: true, counted: configured, dir }),
+      ...vitestAdapter.command(argv, {
+        configured: true,
+        counted: configured,
+        dir,
+      }),
     ];
   },
 };

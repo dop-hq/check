@@ -20,50 +20,43 @@ export default class OutcomeReporter {
     this.file = file ?? process.env.DOP_CHECK_VITEST_OUTCOME ?? "";
   }
 
-  onInit(ctx) {
-    this.root = ctx.config.root;
+  /** @param {import("vitest/node").Vitest} vitest - The run, its config resolved */
+  onInit(vitest) {
+    this.root = vitest.config.root;
   }
 
+  /** @param {import("vitest/node").TestModule} module - A test file @returns {string} Its path below the root */
+  pathOf(module) {
+    return relative(this.root ?? process.cwd(), module.moduleId).replaceAll(
+      "\\",
+      "/",
+    );
+  }
+
+  /**
+   * @param {ReadonlyArray<import("vitest/node").TestModule>} testModules - The run's files
+   * @param {ReadonlyArray<unknown>} unhandledErrors - The errors no test file owns
+   * @param {import("vitest/node").TestRunEndReason} reason - Vitest's own end reason
+   */
   onTestRunEnd(testModules, unhandledErrors, reason) {
     if (!this.file) return;
-    const failed = testModules
-      .filter((module) => module.state() === "failed")
-      .map((module) =>
-        relative(this.root ?? process.cwd(), module.moduleId).replaceAll(
-          "\\",
-          "/",
-        ),
-      )
-      .sort();
-    const projects = Object.fromEntries(
-      testModules
-        .filter((module) => module.state() === "failed")
-        .map((module) => [
-          relative(this.root ?? process.cwd(), module.moduleId).replaceAll(
-            "\\",
-            "/",
-          ),
-          module.project?.name,
-        ]),
-    );
-    const tests = testModules.flatMap((module) =>
-      [...module.children.allTests("failed")].map((test) => ({
-        file: relative(this.root ?? process.cwd(), module.moduleId).replaceAll(
-          "\\",
-          "/",
-        ),
-        name: test.fullName,
-        project: module.project?.name,
-      })),
-    );
+    const red = testModules.filter((module) => module.state() === "failed");
     writeFileSync(
       this.file,
       JSON.stringify({
         reason,
         unhandled: unhandledErrors.length,
-        failed,
-        projects,
-        tests,
+        failed: red.map((module) => this.pathOf(module)).sort(),
+        projects: Object.fromEntries(
+          red.map((module) => [this.pathOf(module), module.project?.name]),
+        ),
+        tests: testModules.flatMap((module) =>
+          [...module.children.allTests("failed")].map((test) => ({
+            file: this.pathOf(module),
+            name: test.fullName,
+            project: module.project?.name,
+          })),
+        ),
       }),
     );
   }

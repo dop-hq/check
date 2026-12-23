@@ -5,6 +5,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { devNull } from "node:os";
 import { basename, join, relative, sep } from "node:path";
@@ -33,11 +34,19 @@ import { makeRunFolder } from "./run-digest.mjs";
 import { loadHistory } from "../runner/run-progress.mjs";
 import { defaultWorkers } from "./default-workers.mjs";
 import { HERE_DIR, settleHere, settleRemote } from "./run-remote-settle.mjs";
-import { REMOTE_FAILED_EXIT, TREE_FILE, taskFolder } from "../runner/remote-result.mjs";
+import {
+  REMOTE_FAILED_EXIT,
+  TREE_FILE,
+  taskFolder,
+} from "../runner/remote-result.mjs";
 import { runSize } from "./run-size.mjs";
 import { RUNNER_DIR, shipRunner } from "./ship-runner.mjs";
 import { OUTPUT_TEED_ENV, stdioFdsOf } from "../runner/output-teed.mjs";
-import { SLOT_HELD_ENV, heavyWaitMs, SHORT_WAIT_MS } from "../runner/run-limits.mjs";
+import {
+  SLOT_HELD_ENV,
+  heavyWaitMs,
+  SHORT_WAIT_MS,
+} from "../runner/run-limits.mjs";
 import { handBack } from "./hand-back.mjs";
 
 /** @typedef {import("../runner/run-format.mjs").PlanPart} PlanPart */
@@ -129,7 +138,7 @@ function settleStream(folder) {
   const stream = join(folder, STREAM_FILE);
   if (!existsSync(stream)) return;
   const log = join(folder, "log.txt");
-  if (existsSync(log)) rmSync(stream);
+  if (existsSync(log) || statSync(stream).size === 0) rmSync(stream);
   else renameSync(stream, log);
 }
 
@@ -143,7 +152,10 @@ function settleStream(folder) {
  *   retried there
  * @returns {string[]} The command
  */
-function remoteBody([script = "", ...args], { root, project, adapter, configured }) {
+function remoteBody(
+  [script = "", ...args],
+  { root, project, adapter, configured },
+) {
   const argv = [
     relative(project, script),
     ...args.map((a) =>
@@ -183,7 +195,9 @@ function remoteBurstCmd({ kind, project, body, wrap, lanes, past, expect }) {
     `rm -f ${outDir}/.tree-idx`,
     unpack,
     FIND_RUNNER_CHROME,
-    ...(project ? [`cd ${shellQuote(project)} || exit ${String(REMOTE_FAILED_EXIT)}`] : []),
+    ...(project
+      ? [`cd ${shellQuote(project)} || exit ${String(REMOTE_FAILED_EXIT)}`]
+      : []),
     // dop-burst writes the output to log.txt itself: a body told so appends no copy of its own.
     `DOP_CHECK_RUN_DIR=${outDir} ${OUTPUT_TEED_ENV}=${outDir}/log.txt DOP_CHECK_FLAKY_LEDGER=${outDir}/flaky-ledger.jsonl DOP_CHECK_SLOT_HELD=1 DOP_CHECK_NO_STAMP=1 DOP_BURST=0 ${LANES_ENV}=${shellQuote(JSON.stringify(lanes))} node ${dir}/run-burst-progress.mjs --keep ${outDir} --past ${shellQuote(JSON.stringify(past))} --expect ${expect.join(",")} -- ${bodyCmd}`,
   ].join("; ");
@@ -405,9 +419,7 @@ async function runThere(call) {
         )
       : sentArgv;
   const body =
-    main.length > 0
-      ? remoteBody(argvOf(main), { ...plan, root })
-      : null;
+    main.length > 0 ? remoteBody(argvOf(main), { ...plan, root }) : null;
   const tasks = apart.map((part) => ({
     part,
     label: `${plan.label}-${part.name}`,
@@ -577,7 +589,11 @@ function runBeside({
       "--expect",
       countedParts(here).join(","),
       "--grant",
-      JSON.stringify({ need: sized.need, key: sized.key, budget: pol.workers.budget }),
+      JSON.stringify({
+        need: sized.need,
+        key: sized.key,
+        budget: pol.workers.budget,
+      }),
       "--",
       process.execPath,
       ...bodyArgs(root, argv),
@@ -659,9 +675,7 @@ async function runHere(call) {
           ]),
       ...envArgs(plan.parts),
       "--",
-      ...(localOnly
-        ? [process.execPath, bodyScript]
-        : start.command),
+      ...(localOnly ? [process.execPath, bodyScript] : start.command),
     ],
     {
       cwd: plan.cwd,

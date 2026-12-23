@@ -92,7 +92,9 @@ export function askSettle(
   try {
     if (r.error) throw r.error;
     if (r.status !== 0) throw new Error(`exit ${String(r.status)}`);
-    return readFormat(r.stdout);
+    return /** @type {import("../runner/run-format.mjs").Settlement} */ (
+      readFormat(r.stdout)
+    );
   } catch (error) {
     write(
       `run: the rules did not settle this run: ${error instanceof Error ? error.message : String(error)}\n`,

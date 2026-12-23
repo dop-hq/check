@@ -95,7 +95,7 @@ export function vitestWorkers({ env, grant, cpus, freeBytes }) {
 
 /**
  * The machine a run ran on, for its `run.json`: cpus, total memory, the Vitest worker count (a
- * count, not a share) and, on RWX, the task's timeout.
+ * count, not a share) and, on a target, the task's timeout.
  *
  * @param {{ env: Record<string, string | undefined>, cpus: number, totalBytes: number }} machine - The
  *   environment and the machine

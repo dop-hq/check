@@ -12,7 +12,8 @@ const REACHES_ALL =
   /^(?:package\.json|package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|yarn\.lock|bun\.lockb?|\.npmrc|dop-check\.json|tsconfig.*\.json|(?:vite|vitest)\.(?:config|workspace|projects)\..+)$/;
 
 /** A file a test can import. */
-const MODULE = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|json|css|scss|less|wasm|graphql|gql)$/;
+const MODULE =
+  /\.(?:[cm]?[jt]sx?|vue|svelte|astro|json|css|scss|less|wasm|graphql|gql)$/;
 
 /** A test file. */
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
@@ -80,7 +81,13 @@ export function selectRelated({ folder, root }) {
   const from = git(root, ["merge-base", base, "HEAD"])?.trim();
   if (!from)
     return { files: [], whole: `no commit in common with ${base}`, base };
-  const changed = git(root, ["diff", "--name-status", "--no-renames", "-z", from]);
+  const changed = git(root, [
+    "diff",
+    "--name-status",
+    "--no-renames",
+    "-z",
+    from,
+  ]);
   const added = git(root, ["ls-files", "--others", "--exclude-standard", "-z"]);
   if (changed === null || added === null)
     return { files: [], whole: "git cannot name the changes", base };
@@ -96,7 +103,8 @@ export function selectRelated({ folder, root }) {
 
   for (const { path, gone } of changes) {
     const at = dirname(resolve(root, path));
-    const holds = folder === at || folder.startsWith(at === sep ? at : `${at}${sep}`);
+    const holds =
+      folder === at || folder.startsWith(at === sep ? at : `${at}${sep}`);
     const inside = `${at}${sep}`.startsWith(`${folder}${sep}`);
     if (REACHES_ALL.test(basename(path)) && (holds || inside))
       return { files: [], whole: `${path} changed`, base };

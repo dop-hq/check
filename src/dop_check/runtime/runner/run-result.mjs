@@ -33,9 +33,9 @@ export function readScope(runDir) {
  */
 
 /**
- * Where a run ran: here, on RWX, or on RWX with a local part here.
+ * Where a run ran: here, on a target, or on one with a local part here.
  *
- * @typedef {{ at: "here" | "rwx" | "split", address?: string | null }} Place
+ * @typedef {{ at: "here" | "target" | "split", address?: string | null }} Place
  */
 
 /**
@@ -89,12 +89,12 @@ export function readNotes(runDir) {
   const noted = readJsonObject(join(runDir, RESULT_FILE)) ?? {};
   return {
     parts: Array.isArray(noted["parts"]) ? noted["parts"] : [],
-    ...(noted["stamp"] ? { stamp: noted["stamp"] } : {}),
+    ...(noted["stamp"] ? { stamp: /** @type {Stamp} */ (noted["stamp"]) } : {}),
   };
 }
 
 /**
- * The record of a run's result, the same object for the same partial results here and on RWX.
+ * The record of a run's result, the same object for the same partial results here and on a target.
  *
  * @param {{ place: Place, parts: Part[], stamp?: Stamp }} result - Where it ran, its parts in record
  *   order with where each ran, its stamp
@@ -154,28 +154,24 @@ export function countsOf(runDir) {
 }
 
 /**
- * What the remote part of a run ran on: the target `dop-burst` sent it to, whose name is the
- * address, or RWX, whose address is a page.
+ * What the sent part of a run ran on.
  *
  * @param {Place | undefined} place - From `run.json`
- * @returns {string} The name
+ * @returns {string} The target's name, `target` where the record names none
  */
-function remoteName(place) {
-  const address = place && place.at !== "here" ? place.address : null;
-  return address && !address.includes("://") ? address : "RWX";
+function targetName(place) {
+  return (place && place.at !== "here" ? place.address : null) ?? "target";
 }
 
 /**
  * The digest's line of where a run ran.
  *
  * @param {Place} place - From `run.json`
- * @returns {string} `place: here`, `place: RWX · <address>`, `place: <target> + here`
+ * @returns {string} `place: here`, `place: <target>`, `place: <target> + here`
  */
 export function placeLine(place) {
   if (place.at === "here") return "place: here";
-  const name = remoteName(place);
-  const where = place.at === "split" ? `${name} + here` : name;
-  return `place: ${where}${place.address && place.address !== name ? ` · ${place.address}` : ""}`;
+  return `place: ${targetName(place)}${place.at === "split" ? " + here" : ""}`;
 }
 
 /**
@@ -183,7 +179,7 @@ export function placeLine(place) {
  *
  * @param {Part[]} parts - From `run.json`
  * @param {Place} [place] - Where the run ran, from `run.json`
- * @returns {string} `parts: checks green (RWX) · tests 10/10 green (here) · …`
+ * @returns {string} `parts: checks green (<target>) · tests 10/10 green (here) · …`
  */
 export function partsLine(parts, place) {
   if (parts.length === 0) return "parts: none";
@@ -197,7 +193,7 @@ export function partsLine(parts, place) {
         p.retried && p.retried.length > 0
           ? `, ${String(p.retried.length)} ${p.retried.length === 1 ? "file" : "files"} green alone`
           : "";
-      return `${p.name}${counts} ${p.result}${alone} (${p.where === "rwx" ? remoteName(place) : "here"})`;
+      return `${p.name}${counts} ${p.result}${alone} (${p.where === "target" ? targetName(place) : "here"})`;
     })
     .join(" · ")}`;
 }

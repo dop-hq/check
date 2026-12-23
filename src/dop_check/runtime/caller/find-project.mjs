@@ -124,7 +124,8 @@ export function findProject(cwd) {
     root,
     // The rules start in the caller's folder, so a file of the project is named from here.
     rules:
-      rules?.map((word) => (word.startsWith("./") ? resolve(folder, word) : word)) ??
-      null,
+      rules?.map((word) =>
+        word.startsWith("./") ? resolve(folder, word) : word,
+      ) ?? null,
   };
 }

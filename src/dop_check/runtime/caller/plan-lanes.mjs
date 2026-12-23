@@ -53,7 +53,8 @@ export function plannedLanes({ parts, here, there, apart, pasts }) {
       lanes.push({
         kind: part.lane,
         where: !remote || kept.includes(part) ? "local" : "remote",
-        total: part.total ?? totalIn(pasts.apart, part) ?? totalIn(pasts.main, part),
+        total:
+          part.total ?? totalIn(pasts.apart, part) ?? totalIn(pasts.main, part),
         exact: part.total !== undefined,
       });
       continue;
@@ -63,7 +64,9 @@ export function plannedLanes({ parts, here, there, apart, pasts }) {
     const [first, ...rest] = remote ? kept.filter(mixes) : [];
     if (first)
       lanes.push({
-        kind: rest.every((p) => p.lane === first.lane) ? first.lane : MIXED_LANE,
+        kind: rest.every((p) => p.lane === first.lane)
+          ? first.lane
+          : MIXED_LANE,
         where: "local",
         total: totalIn(pasts.here, first),
         exact: false,
