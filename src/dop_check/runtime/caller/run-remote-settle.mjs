@@ -11,6 +11,7 @@
 import { appendFileSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { askSettle } from "./ask-rules.mjs";
+import { adapterOf } from "../runner/adapters.mjs";
 import { appendFlaky, ledgerPath } from "../runner/flaky-ledger.mjs";
 import { readJsonObject } from "../runner/json-file.mjs";
 import {
@@ -109,8 +110,8 @@ function runnerParts(meta, main, code, folder) {
       name: main.name,
       where: "rwx",
       result: code === 0 ? "green" : "red",
-      // An e2e run's Playwright report is the run folder's own.
-      ...(main.counts === "e2e" ? (countsOf(folder) ?? {}) : {}),
+      // A body that leaves its own record leaves its own report beside it.
+      ...(adapterOf(main.adapter).records ? (countsOf(folder) ?? {}) : {}),
     },
   ];
 }
@@ -131,7 +132,7 @@ function partsHome({ plan, meta, sentCode, folder, here, beside }) {
   const ran = [
     ...runnerParts(
       meta,
-      plan.parts.find((p) => p.counts === "vitest") ?? plan.parts[0],
+      plan.parts.find((p) => adapterOf(p.adapter).mixes) ?? plan.parts[0],
       typeof meta?.["exit_code"] === "number" ? meta["exit_code"] : sentCode,
       folder,
     ),

@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { countedParts } from "./plan-lanes.mjs";
 
 /** @typedef {import("../runner/run-format.mjs").RunPlan} RunPlan */
 
@@ -39,8 +40,9 @@ export function bodySpec({ plan, root, folder, digest, sized, budget }) {
     budget,
     sizeKey: sized.key,
     historyKey: plan.label,
-    isVitest: plan.isVitest,
-    countsVitest: plan.parts.some((p) => p.counts === "vitest"),
+    adapter: plan.adapter,
+    configured: plan.configured,
+    expect: countedParts(plan.parts.filter((p) => !p.task)),
     wrap: plan.wrap.here,
     commitRun: plan.commit !== null,
     lanes: plan.lanes,

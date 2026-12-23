@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { join, relative } from "node:path";
 import process from "node:process";
+import { frameworkOf } from "./adapters.mjs";
 import {
   BODY_AT_FILE,
   HERE_TICK_MS,
@@ -40,7 +41,7 @@ import { RUN_LEDGER_FILE, TREE_FILE } from "./remote-result.mjs";
 import { OUTPUT_TEED_ENV } from "./output-teed.mjs";
 import { SLOT_HELD_ENV } from "./run-limits.mjs";
 import { startChild } from "./start-child.mjs";
-import { retryEnv, retryFlags, runRetried, shaOf } from "./vitest-retry.mjs";
+import { retryEnv, runRetried, shaOf } from "./vitest-retry.mjs";
 import { RUNNER_HIDDEN } from "./worktree-tree.mjs";
 
 function safeReal(/** @type {string} */ p) {
@@ -126,7 +127,7 @@ if (!isRemote) {
       budget: Number(spec.budget || 5),
       ...(spec.fallback ? { fallback: String(spec.fallback) } : {}),
     },
-    { vitest: Boolean(spec.countsVitest) },
+    { counted: spec.expect ?? [] },
   );
   Object.assign(env, granted.env);
   if (log) appendFileSync(log, granted.line);
@@ -149,6 +150,11 @@ const args = isRemote
         : String(a),
     )
   : cmdArgs;
+const framework = frameworkOf(spec.adapter ?? null);
+const configured = Boolean(spec.configured);
+const body = framework
+  ? framework.command(args, { configured, counted: Boolean(spec.counts) })
+  : args;
 
 const needsMeta = Boolean(runDir) && Boolean(spec.wrap);
 const wrappedCommand = needsMeta ? process.execPath : command;
@@ -162,9 +168,9 @@ const wrappedArgs = needsMeta
       ...(spec.commitRun ? ["--commit-run"] : []),
       "--",
       command,
-      ...args,
+      ...body,
     ]
-  : args;
+  : body;
 
 const progress = spec.counts
   ? startBurstProgress({
@@ -182,15 +188,6 @@ if (progress) {
   env["DOP_CHECK_PROGRESS_FILE"] = progress.file;
   env[LANES_ENV] = JSON.stringify(spec.lanes ?? {});
 }
-// A --reporter on the command line replaces the config's reporters, the counting one included.
-const counting =
-  progress &&
-  spec.isVitest &&
-  args.some((a) => String(a).startsWith("--reporter"))
-    ? [
-        `--reporter=${join(import.meta.dirname, "vitest-progress-reporter.mjs")}`,
-      ]
-    : [];
 
 /**
  * Run one command of the body, its output in the log or, counted, on this process's own streams.
@@ -214,19 +211,17 @@ function start(bin, binArgs, childEnv) {
 }
 
 let code;
-if (spec.isVitest) {
-  const vitestPath = args[0] ?? "";
-  const vitestFlags = retryFlags(args.slice(2));
+if (framework) {
   code = await runRetried({
     start: (more) =>
-      start(wrappedCommand, [...wrappedArgs, ...counting], {
+      start(wrappedCommand, wrappedArgs, {
         ...env,
         ...more,
       }),
     retry: (file) =>
       start(
         process.execPath,
-        [vitestPath, "run", ...vitestFlags, file],
+        framework.alone(args, file, { configured }),
         retryEnv(env),
       ),
     env,

@@ -7,9 +7,10 @@ import { runDirect } from "./run-direct.mjs";
  * Read a call: the flags of `dop check` among its arguments, and the rest, which is the rules' to read.
  *
  * @param {string[]} argv - The kind and its arguments
+ * @param {boolean} [byDefault] - Whether a call that says nothing of it gets a digest
  * @returns {{ call: string[], digest: boolean, ignoreSlots: boolean, fresh: boolean }} The call
  */
-export function readCall(argv) {
+export function readCall(argv, byDefault = false) {
   const stop = argv.includes("--") ? argv.indexOf("--") : argv.length;
   const own = argv.slice(0, stop);
   const has = (/** @type {string} */ flag) => own.includes(flag);
@@ -18,14 +19,14 @@ export function readCall(argv) {
       ...own.filter((a) => !FLAGS.includes(a)),
       ...argv.slice(stop),
     ],
-    digest: has("--digest"),
+    digest: has("--digest") || (byDefault && !has("--log")),
     ignoreSlots: has("--ignore-slots"),
     fresh: has("--fresh"),
   };
 }
 
 /** The flags of `dop check` itself, which the rules never see. */
-const FLAGS = ["--digest", "--ignore-slots", "--fresh"];
+const FLAGS = ["--digest", "--log", "--ignore-slots", "--fresh"];
 
 /**
  * Whether a call starts its body at once, without `dop-burst`: on CI, whose machine is this run's
@@ -49,6 +50,8 @@ function startsDirect(env) {
  * @param {string} project.root - Its folder, absolute
  * @param {NodeJS.ProcessEnv} [project.env] - Environment
  * @param {string} [project.cwd] - The caller's folder
+ * @param {boolean} [project.digest] - Whether a call gets a digest unless it says `--log`; else only
+ *   one that says `--digest`
  * @param {(text: string) => void} [project.out] - Stdout writer
  * @param {(text: string) => void} [project.write] - Stderr writer
  * @returns {Promise<number>} The exit code
@@ -60,11 +63,12 @@ export async function runCheck(
     root,
     env = process.env,
     cwd = process.cwd(),
+    digest: byDefault = false,
     out = (text) => process.stdout.write(text),
     write = (text) => process.stderr.write(text),
   },
 ) {
-  const { call, digest, ignoreSlots, fresh } = readCall(argv);
+  const { call, digest, ignoreSlots, fresh } = readCall(argv, byDefault);
   const asked = Date.now();
   const plan = askPlan(rules, call, { cwd, env, write });
   if ("failed" in plan) return plan.failed;

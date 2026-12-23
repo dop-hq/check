@@ -1,0 +1,205 @@
+#!/usr/bin/env node
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
+import process from "node:process";
+import { USAGE_EXIT } from "./ask-rules.mjs";
+import { selectRelated } from "./select-related.mjs";
+import { FORMAT_VERSION, readFormat } from "../runner/run-format.mjs";
+
+/**
+ * The rules of a project that names none, for Vitest, as a command like any project's own:
+ *
+ *     node default-rules.mjs <project folder> <checkout root> plan <test|related> [args]
+ *     node default-rules.mjs <project folder> <checkout root> settle
+ *
+ * No kind of theirs permits anything, so a run gets no stamp.
+ */
+
+/** @typedef {import("../runner/run-format.mjs").Plan} Plan */
+
+/** The longest a run lives once it holds its workers; the wait for them is sized from it. */
+const BUDGET_MS = 30 * 60_000;
+
+/** Flags that would keep Vitest from ending. */
+const ENDLESS = /^(?:--watch|-w|--ui|--standalone)(?:=(?!false$)|$)/;
+
+/** What Vitest's test files are called; a config that names others is not read. */
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
+
+/**
+ * An answer in place of a run.
+ *
+ * @param {number} exit - The exit code
+ * @param {string} said - What it says, on stderr for a call that cannot be read
+ * @returns {Plan} The answer
+ */
+const answer = (exit, said) => ({
+  version: FORMAT_VERSION,
+  answer: {
+    exit,
+    out: exit === 0 ? `${said}\n` : "",
+    err: exit === 0 ? "" : `dop check: ${said}\n`,
+  },
+});
+
+/**
+ * Vitest's own script, where Node would find it from the project.
+ *
+ * @param {string} folder - The project's folder
+ * @param {string} root - The checkout's root, above which nothing travels to a target
+ * @returns {string | null} The script relative to the root, null when it is not installed there
+ */
+function vitestScript(folder, root) {
+  for (let at = folder; ; at = dirname(at)) {
+    const script = join(at, "node_modules", "vitest", "vitest.mjs");
+    if (existsSync(script)) return relative(root, script);
+    if (at === root || dirname(at) === at) return null;
+  }
+}
+
+/**
+ * The arguments of a call as Vitest reads them in the project's folder: a file named from the
+ * caller's folder is named from there.
+ *
+ * @param {string[]} args - The arguments
+ * @param {{ cwd: string, folder: string }} places - The caller's folder and the project's
+ * @returns {{ args: string[], files: string[], open: boolean }} The arguments, the files among them,
+ *   and whether something else than files and flags selects the tests
+ */
+function readArgs(args, { cwd, folder }) {
+  /** @type {string[]} */
+  const files = [];
+  let open = false;
+  const read = args.map((arg) => {
+    if (arg.startsWith("-")) {
+      if (!/^--(?:reporter|bail|silent|no-|coverage)/.test(arg)) open = true;
+      return arg;
+    }
+    const file = resolve(cwd, arg);
+    const own = relative(folder, file).split(sep).join("/");
+    if (!existsSync(file) || own.startsWith("..")) {
+      open = true;
+      return arg;
+    }
+    if (statSync(file).isFile()) files.push(own);
+    else open = true;
+    return own;
+  });
+  return { args: read, files, open };
+}
+
+/**
+ * Plan a call.
+ *
+ * @param {string[]} call - The kind and its arguments
+ * @param {{ folder: string, root: string, cwd: string }} places - The project's folder, the checkout's
+ *   root and the caller's folder
+ * @returns {Plan} The plan
+ */
+export function planCall([kind = "", ...given], { folder, root, cwd }) {
+  if (kind !== "test" && kind !== "related")
+    return answer(
+      USAGE_EXIT,
+      `no kind «${kind}»; without rules of its own a project has test and related`,
+    );
+  const endless = given.find((arg) => ENDLESS.test(arg));
+  if (endless)
+    return answer(USAGE_EXIT, `${endless} never ends, and a run holds workers`);
+  const script = vitestScript(folder, root);
+  if (script === null)
+    return answer(
+      USAGE_EXIT,
+      `Vitest is not installed in ${folder}, and the project names no rules in dop-check.json`,
+    );
+
+  const { args, files, open } = readArgs(given, { cwd, folder });
+  /** @type {string[]} */
+  let vitest = ["run", ...args];
+  let count = files.length > 0 && !open ? files.length : null;
+  let named = count === null ? null : files;
+  let notice = "";
+  if (kind === "related") {
+    const flags = args.filter((arg) => !files.includes(arg));
+    const selected =
+      files.length > 0
+        ? { files, whole: null, base: null }
+        : selectRelated({ folder, root });
+    if (selected.whole !== null) {
+      vitest = ["run", ...flags];
+      notice = `related: the whole suite, ${selected.whole}`;
+    } else if (selected.files.length === 0)
+      return answer(
+        0,
+        `related: nothing a test could reach changed since ${selected.base ?? "the last commit"}; nothing ran`,
+      );
+    else
+      vitest = [
+        "related",
+        "--run",
+        "--passWithNoTests",
+        ...flags,
+        ...selected.files,
+      ];
+    count = null;
+    named = null;
+  }
+  const argv = [script, ...vitest];
+  if (notice) process.stderr.write(`${notice}\n`);
+  return {
+    version: FORMAT_VERSION,
+    kind,
+    label: kind,
+    call: ["dop check", kind, ...given].join(" "),
+    task: null,
+    cwd: folder,
+    project: relative(root, folder),
+    argv,
+    sentArgv: argv,
+    adapter: "vitest",
+    configured: false,
+    wrap: { here: true, there: true },
+    files: named?.every((file) => TEST_FILE.test(file)) ? named : null,
+    routeCount: count,
+    size: {
+      count,
+      wide: false,
+      below: "default",
+      small: `${kind}:small`,
+      large: `${kind}:large`,
+    },
+    shortCall: count !== null,
+    budgetMs: BUDGET_MS,
+    commit: null,
+    fresh: false,
+    takesParts: false,
+    partsMayStay: false,
+    parts: [{ name: "tests", adapter: "vitest", lane: "tests", certain: true }],
+    lanes: {},
+    notices: [],
+  };
+}
+
+/**
+ * Settle a run: it permits nothing, and says when no test was reached.
+ *
+ * @param {import("../runner/run-format.mjs").Result} result - How it ended
+ * @returns {import("../runner/run-format.mjs").Settlement} The settlement
+ */
+export function settleCall({ plan, code, record }) {
+  const none = code === 0 && record?.["outcome"] === "no_tests";
+  return {
+    version: FORMAT_VERSION,
+    stamp: null,
+    log: [],
+    digest: none ? [`${plan.kind}: no test reaches these files; nothing was tested`] : [],
+  };
+}
+
+if (basename(process.argv[1] ?? "") === "default-rules.mjs") {
+  const [folder = "", root = "", verb, ...call] = process.argv.slice(2);
+  const said =
+    verb === "settle"
+      ? settleCall(readFormat(readFileSync(0, "utf8")))
+      : planCall(call, { folder, root, cwd: process.cwd() });
+  process.stdout.write(`${JSON.stringify(said)}\n`);
+}

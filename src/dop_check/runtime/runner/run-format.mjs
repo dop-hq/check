@@ -5,14 +5,14 @@
  */
 
 /** The version of the format; a side that reads another one stops. */
-export const FORMAT_VERSION = 1;
+export const FORMAT_VERSION = 2;
 
 /**
  * One part of a run, in the order a record lists them.
  *
  * @typedef {object} PlanPart
  * @property {string} name - Its name, which a body that takes parts is handed
- * @property {"turbo" | "vitest" | "e2e"} counts - The progress it counts in
+ * @property {string} adapter - What it runs: `vitest`, `playwright` or `turbo` (`adapters.mjs`)
  * @property {string} lane - The lane it shows as while it runs
  * @property {boolean} certain - Whether its lane is known before the run started
  * @property {{ cpus: number }} [task] - Set when it runs in a task of its own on a target
@@ -43,9 +43,14 @@ export const FORMAT_VERSION = 1;
  * @property {string} call - The call as a reader would type it
  * @property {string | null} task - The task it names
  * @property {string} cwd - The folder its body starts in, absolute
+ * @property {string} project - The folder it starts in on a target, relative to the repo's root, empty
+ *   for the root
  * @property {string[]} argv - The body's script, relative to the repo's root, and its arguments
  * @property {string[] | null} sentArgv - The body a target runs, null when no target may run it
- * @property {boolean} isVitest - The script is Vitest itself: the caller counts it and retries its red files
+ * @property {string | null} adapter - The framework the script is: the caller counts it and retries its
+ *   red files; null for a script of the project's own, which does both itself
+ * @property {boolean} configured - The framework's config reads `dop check`'s environment itself, so its
+ *   reporters and its worker count are not added to the command
  * @property {{ here: boolean, there: boolean }} wrap - Where the caller wraps the body to leave a `run.json`
  * @property {string[] | null} files - The files it runs, null when it does not name them
  * @property {number | null} routeCount - The files its route is weighed by

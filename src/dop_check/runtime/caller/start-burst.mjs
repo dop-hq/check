@@ -16,15 +16,17 @@ function burstBin(env = process.env) {
  * Start `dop-burst` on this process's streams and wait for it.
  *
  * @param {string[]} args - CLI arguments
- * @param {{ cwd: string, env: NodeJS.ProcessEnv }} options - Where it runs
+ * @param {{ cwd: string, env: NodeJS.ProcessEnv, output?: string }} options - Where it runs, and the
+ *   file that takes its stdout, the output of the command; what `dop-burst` says itself is on stderr
  * @returns {Promise<number>} Exit code
  */
-export function runBurst(args, { cwd, env }) {
+export function runBurst(args, { cwd, env, output }) {
   return startChild({
     command: burstBin(env),
     args,
     cwd,
     env,
+    ...(output ? { output } : {}),
     name: "burst",
   });
 }

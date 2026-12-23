@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { REMOTE_FAILED_EXIT } from "../runner/remote-result.mjs";
+import { adapterOf, frameworkOf } from "../runner/adapters.mjs";
 import { FORMAT_VERSION, readFormat } from "../runner/run-format.mjs";
 
 /** Exit code of a call nobody can read (EX_USAGE). */
@@ -28,6 +29,20 @@ function callRules([command = "", ...own], args, { cwd, env, input = "" }) {
 }
 
 /**
+ * Check that this version has every adapter a plan names, before anything starts.
+ *
+ * @param {import("../runner/run-format.mjs").Plan} plan - The plan
+ * @returns {import("../runner/run-format.mjs").Plan} The same plan
+ * @throws {Error} When it names one this version does not have
+ */
+function knownPlan(plan) {
+  if ("answer" in plan) return plan;
+  frameworkOf(plan.adapter);
+  for (const part of plan.parts) adapterOf(part.adapter);
+  return plan;
+}
+
+/**
  * Ask a repo's rules what a call runs.
  *
  * @param {string[]} rules - The rules' command, called with `plan`
@@ -44,7 +59,7 @@ export function askPlan(rules, call, { cwd, env, write }) {
   try {
     if (r.error) throw r.error;
     if (r.status !== 0) throw new Error(`exit ${String(r.status)}`);
-    return readFormat(r.stdout);
+    return knownPlan(readFormat(r.stdout));
   } catch (error) {
     write(
       `run: the rules gave no plan, nothing ran: ${error instanceof Error ? error.message : String(error)}\n`,

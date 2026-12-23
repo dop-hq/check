@@ -14,6 +14,7 @@ import { pathToFileURL } from "node:url";
 import { appendFlaky, ledgerPath } from "./flaky-ledger.mjs";
 import { noRetry } from "./machine-switches.mjs";
 import { retryProgressFile } from "./run-progress.mjs";
+import { vitestAdapter } from "./vitest-adapter.mjs";
 
 /**
  * The isolated retry of a red Vitest file. After a run is red,
@@ -192,30 +193,6 @@ export async function retryRedFiles({
 }
 
 /**
- * The flags of a Vitest command line that choose which project and config a
- * file runs under, so a retry reruns the file the way the run did.
- *
- * @param {string[]} args - The run's arguments after `run`
- * @returns {string[]} `--project`, `--config`, `-c` and `--root` with their values
- */
-export function retryFlags(args) {
-  /** @type {string[]} */
-  const kept = [];
-  for (let i = 0; i < args.length; i += 1) {
-    const a = args[i] ?? "";
-    if (/^(?:--project|--config|-c|--root)=/.test(a)) kept.push(a);
-    else if (
-      /^(?:--project|--config|-c|--root)$/.test(a) &&
-      i + 1 < args.length
-    ) {
-      kept.push(a, args[i + 1] ?? "");
-      i += 1;
-    }
-  }
-  return kept;
-}
-
-/**
  * The short sha of a checkout's HEAD for a ledger line.
  *
  * @param {string} cwd - The checkout
@@ -230,30 +207,6 @@ export function shaOf(cwd) {
   } catch {
     return "none";
   }
-}
-
-/**
- * Run one test file alone on one worker through Vitest, as a child with inherited stdio.
- *
- * @param {string} root - The checkout, where Vitest's config lives
- * @param {string} file - The test file
- * @param {NodeJS.ProcessEnv} [env] - Environment
- * @returns {Promise<number>} Its exit code (1 when it cannot start)
- */
-export function runFileAlone(root, file, env = process.env) {
-  return new Promise((resolve) => {
-    const child = spawn(
-      process.execPath,
-      [join(root, "node_modules", "vitest", "vitest.mjs"), "run", file],
-      {
-        cwd: root,
-        env: retryEnv(env),
-        stdio: "inherit",
-      },
-    );
-    child.on("error", () => resolve(1));
-    child.on("exit", (code) => resolve(code ?? 1));
-  });
 }
 
 /**
@@ -337,23 +290,27 @@ function startInherited([command = "", ...args], env) {
   });
 }
 
-// A Vitest command line with its isolated retry: `node vitest-retry.mjs <vitest.mjs> <run|related> <args…>`,
-// the body of a test run on a target.
+// A Vitest command line with its isolated retry, the body of a test run on a target:
+// `node vitest-retry.mjs [--launch] <vitest.mjs> <run|related> <args…>`. `--launch` stands for a project
+// whose config knows nothing of `dop check`.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
-  const [vitest = "", command = "run", ...args] = process.argv.slice(2);
+  const own = process.argv.slice(2);
+  const configured = own[0] !== "--launch";
+  const argv = configured ? own : own.slice(1);
   process.exit(
     await runRetried({
       start: (extra) =>
-        startInherited([process.execPath, vitest, command, ...args], {
-          ...process.env,
-          ...extra,
-        }),
+        startInherited(
+          [
+            process.execPath,
+            ...vitestAdapter.command(argv, { configured, counted: false }),
+          ],
+          { ...process.env, ...extra },
+        ),
       retry: (file) =>
         startInherited(
-          [process.execPath, vitest, "run", ...retryFlags(args), file],
-          {
-            ...retryEnv(process.env),
-          },
+          [process.execPath, ...vitestAdapter.alone(argv, file, { configured })],
+          retryEnv(process.env),
         ),
       sha: shaOf(process.cwd()),
       runDir: process.env["DOP_CHECK_RUN_DIR"] ?? "",

@@ -3,12 +3,15 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  renameSync,
   rmSync,
 } from "node:fs";
+import { devNull } from "node:os";
 import { basename, join, relative, sep } from "node:path";
 import process from "node:process";
 import { bodyArgs, bodySpec } from "./body-command.mjs";
 import { snapshot } from "./checkout-state.mjs";
+import { adapterOf, frameworkOf } from "../runner/adapters.mjs";
 import { LANES_ENV } from "../runner/file-feed.mjs";
 import { findMachinePath, machinePlaces } from "./find-machine-path.mjs";
 import {
@@ -90,50 +93,83 @@ const FIND_RUNNER_CHROME = `c=$(ls -d "\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache
  *
  * @param {string} node - This machine's Node
  * @param {string} script - This machine's `run-burst-body.mjs`
- * @returns {string[]} The argv
+ * @returns {string} The shell script
  */
-export function pushableBodyCommand(node, script) {
+export function pushableBodyScript(node, script) {
   const { dir, unpack } = shipRunner();
-  return [
-    "bash",
-    "-c",
-    `n=${shellQuote(node)}; [ -x "$n" ] || n=node; s=${shellQuote(script)}; [ -f "$s" ] || { ${unpack}; s=${dir}/run-burst-body.mjs; ${FIND_RUNNER_CHROME}; }; exec "$n" "$s"`,
-  ];
+  return `n=${shellQuote(node)}; [ -x "$n" ] || n=node; s=${shellQuote(script)}; [ -f "$s" ] || { ${unpack}; s=${dir}/run-burst-body.mjs; ${FIND_RUNNER_CHROME}; }; exec "$n" "$s"`;
+}
+
+/** The variable a run's script travels in, so `dop-burst` shows one short line for the run. */
+const SCRIPT_ENV = "DOP_CHECK_SCRIPT";
+
+/**
+ * A shell script as `dop-burst` takes a command.
+ *
+ * @param {string} script - The script
+ * @returns {{ env: string[], command: string[] }} Its `--env` flag and the command that runs it
+ */
+function asCommand(script) {
+  return {
+    env: ["--env", `${SCRIPT_ENV}=${script}`],
+    command: ["bash", "-c", `eval "$${SCRIPT_ENV}"`],
+  };
+}
+
+/** The run folder's file that takes the output of a run until its log comes home. */
+const STREAM_FILE = "stream.txt";
+
+/**
+ * Settle the output a call with a digest held back: where a log came home it says the same, and
+ * where none did it is the log.
+ *
+ * @param {string} folder - The run folder
+ */
+function settleStream(folder) {
+  const stream = join(folder, STREAM_FILE);
+  if (!existsSync(stream)) return;
+  const log = join(folder, "log.txt");
+  if (existsSync(log)) rmSync(stream);
+  else renameSync(stream, log);
 }
 
 /**
  * The command of a body on a target, whose workspace holds the repo's files and none of this
- * machine's paths.
+ * machine's paths. It starts in the plan's project folder.
  *
- * @param {string[]} argv - The plan's `sentArgv`
- * @param {{ root: string, isVitest: boolean }} call - The repo root, and whether the script is Vitest:
- *   its red files are then retried there
+ * @param {string[]} argv - The plan's `sentArgv`, its script relative to the root
+ * @param {{ root: string, project: string, adapter: string | null, configured: boolean }} call - The
+ *   repo root, the project folder in it, and the framework the script is: its red files are then
+ *   retried there
  * @returns {string[]} The command
  */
-function remoteBody(argv, { root, isVitest }) {
-  const rel = argv.map((a) =>
-    a.startsWith(`${root}${sep}`) ? relative(root, a) : a,
-  );
-  if (!isVitest) return ["node", ...rel];
-  const { dir } = shipRunner();
-  // A --reporter on the command line replaces the config's reporters, the counting one included.
-  const counting = rel.some((a) => a.startsWith("--reporter"))
-    ? [`--reporter=${dir}/vitest-progress-reporter.mjs`]
-    : [];
-  return ["node", `${dir}/vitest-retry.mjs`, ...rel, ...counting];
+function remoteBody([script = "", ...args], { root, project, adapter, configured }) {
+  const argv = [
+    relative(project, script),
+    ...args.map((a) =>
+      a.startsWith(`${root}${sep}`) ? relative(join(root, project), a) : a,
+    ),
+  ];
+  const framework = frameworkOf(adapter);
+  return [
+    "node",
+    ...(framework
+      ? framework.onTarget(argv, { configured, dir: shipRunner().dir })
+      : argv),
+  ];
 }
 
 /**
  * The script a target runs: it notes the tree it tests, then runs the body with its progress and,
  * where the body leaves no record of its own, in the wrapper that does.
  *
- * @param {{ kind: string, body: string[], wrap: boolean, lanes: Record<string, string>,
+ * @param {{ kind: string, project: string, body: string[], wrap: boolean, lanes: Record<string, string>,
  *   past: import("../runner/burst-progress.mjs").Yardstick | null, expect: string[] }} call - The run's kind,
- *   its command, whether it is wrapped, the lanes of its projects, the run it is measured against and
+ *   the folder it starts in, its command, whether it is wrapped, the lanes of its projects, the run it is measured against and
  *   the progress parts it is sure to count
  * @returns {string} The packed script
  */
-function remoteBurstCmd({ kind, body, wrap, lanes, past, expect }) {
+function remoteBurstCmd({ kind, project, body, wrap, lanes, past, expect }) {
   const { dir, unpack } = shipRunner();
   const quoted = body.map(shellQuote).join(" ");
   const outDir = '"$DOP_BURST_ARTIFACTS"';
@@ -147,6 +183,7 @@ function remoteBurstCmd({ kind, body, wrap, lanes, past, expect }) {
     `rm -f ${outDir}/.tree-idx`,
     unpack,
     FIND_RUNNER_CHROME,
+    ...(project ? [`cd ${shellQuote(project)} || exit ${String(REMOTE_FAILED_EXIT)}`] : []),
     // dop-burst writes the output to log.txt itself: a body told so appends no copy of its own.
     `DOP_CHECK_RUN_DIR=${outDir} ${OUTPUT_TEED_ENV}=${outDir}/log.txt DOP_CHECK_FLAKY_LEDGER=${outDir}/flaky-ledger.jsonl DOP_CHECK_SLOT_HELD=1 DOP_CHECK_NO_STAMP=1 DOP_BURST=0 ${LANES_ENV}=${shellQuote(JSON.stringify(lanes))} node ${dir}/run-burst-progress.mjs --keep ${outDir} --past ${shellQuote(JSON.stringify(past))} --expect ${expect.join(",")} -- ${bodyCmd}`,
   ].join("; ");
@@ -369,12 +406,12 @@ async function runThere(call) {
       : sentArgv;
   const body =
     main.length > 0
-      ? remoteBody(argvOf(main), { root, isVitest: plan.isVitest })
+      ? remoteBody(argvOf(main), { ...plan, root })
       : null;
   const tasks = apart.map((part) => ({
     part,
     label: `${plan.label}-${part.name}`,
-    body: remoteBody(argvOf([part]), { root, isVitest: false }),
+    body: remoteBody(argvOf([part]), { ...plan, root, adapter: null }),
   }));
 
   const leaked = findMachinePath(
@@ -418,12 +455,20 @@ async function runThere(call) {
   ) =>
     remoteBurstCmd({
       kind,
+      project: plan.project,
       body: ran,
       wrap: run.wrap,
       lanes: plan.lanes,
       past: run.past,
       expect: countedParts(run.parts),
     });
+  const start = asCommand(
+    command(plan.kind, body ?? ["true"], {
+      wrap: plan.wrap.there,
+      past: mainPast,
+      parts: counted,
+    }),
+  );
   const remoteArgs = [
     "--always",
     ...(target ? ["--target", target] : []),
@@ -434,19 +479,14 @@ async function runThere(call) {
     shipRunner().env,
     "--env",
     `${TIMES_ENV}=${packTimes(env, dest)}`,
+    ...start.env,
     ...envArgs(main),
     ...tasks.flatMap(({ part, label, body: own }) => [
       "--extra-task",
-      `${part.name}:${String(part.task?.cpus)}:bash -c ${shellQuote(command(part.name, own, { wrap: part.counts !== "e2e", past: past(label, [part]), parts: [part] }))}`,
+      `${part.name}:${String(part.task?.cpus)}:bash -c ${shellQuote(command(part.name, own, { wrap: !adapterOf(part.adapter).records, past: past(label, [part]), parts: [part] }))}`,
     ]),
     "--",
-    "bash",
-    "-c",
-    command(plan.kind, body ?? ["true"], {
-      wrap: plan.wrap.there,
-      past: mainPast,
-      parts: counted,
-    }),
+    ...start.command,
   ];
 
   const localRun = beside
@@ -455,7 +495,9 @@ async function runThere(call) {
   const sentCode = await runBurst(remoteArgs, {
     cwd: root,
     env: call.groupEnv,
+    ...(call.digest ? { output: join(folder, STREAM_FILE) } : {}),
   });
+  settleStream(folder);
   keepRemote(env, burstKey(plan.label, dest), folder, dest);
   for (const { part, label } of tasks)
     keepRemote(
@@ -506,6 +548,7 @@ async function runThere(call) {
  */
 function runBeside({
   plan,
+  digest,
   root,
   folder,
   here,
@@ -548,6 +591,8 @@ function runBeside({
         [LANES_ENV]: JSON.stringify(plan.lanes),
         ...Object.assign({}, ...here.map((p) => p.env ?? {})),
       },
+      // Its own log holds the same.
+      ...(digest ? { output: devNull } : {}),
     },
   );
 }
@@ -586,12 +631,12 @@ async function runHere(call) {
     }),
     // A run inside another run's progress leaves the counting to its parent.
     counts: !nested && !env["DOP_CHECK_PROGRESS_FILE"],
-    expect: countedParts(plan.parts.filter((p) => !p.task)),
     past,
     // What it counts against when it is pushed to a target while it waits.
     remotePast: yardstick(history, plan.label, PUSHED_TARGET),
   };
   const bodyScript = join(RUNNER_DIR, "run-burst-body.mjs");
+  const start = asCommand(pushableBodyScript(process.execPath, bodyScript));
   // `dop-burst` pipes the body's output here, so only this process sees that its caller sent it
   // into the run's log: a body told so appends no copy of its own.
   const ownLog = join(env["DOP_CHECK_RUN_DIR"] || root, "log.txt");
@@ -606,6 +651,7 @@ async function runHere(call) {
       ...(localOnly
         ? []
         : [
+            ...start.env,
             "--env",
             shipRunner().env,
             "--env",
@@ -615,16 +661,18 @@ async function runHere(call) {
       "--",
       ...(localOnly
         ? [process.execPath, bodyScript]
-        : pushableBodyCommand(process.execPath, bodyScript)),
+        : start.command),
     ],
     {
       cwd: plan.cwd,
       env: teed
         ? { ...call.groupEnv, [OUTPUT_TEED_ENV]: ownLog }
         : call.groupEnv,
+      ...(folder ? { output: join(folder, STREAM_FILE) } : {}),
     },
   );
   if (!folder) return code;
+  settleStream(folder);
 
   const run = { plan, rules, code, folder, root, before, env, write };
   // The tree a target tested came home: the run was pushed while it waited.

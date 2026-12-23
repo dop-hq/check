@@ -1,5 +1,6 @@
 import { availableParallelism, freemem, homedir } from "node:os";
 import { join } from "node:path";
+import { takesWorkers } from "./adapters.mjs";
 import { readJsonObject } from "./json-file.mjs";
 import { GRANT_ENV, WORKERS_ENV, vitestWorkers } from "./vitest-workers.mjs";
 
@@ -42,14 +43,14 @@ function heldWorkers(env, need) {
  * @param {{ need: number, key: string, budget: number, fallback?: string }} asked - The workers it
  *   asked for, the policy key that named them, the machine's budget and why the policy's values are
  *   the default profile's
- * @param {{ vitest: boolean }} options - Whether it runs Vitest
+ * @param {{ counted: readonly string[] }} options - What it counts, which says whether it sizes a framework
  * @returns {{ env: Record<string, string>, line: string }} The variables, and the line that says its
- *   Vitest worker count, empty without Vitest
+ *   worker count, empty where nothing takes one
  */
-export function grantWorkers(env, { need, ...asked }, { vitest }) {
+export function grantWorkers(env, { need, ...asked }, { counted }) {
   const units = heldWorkers(env, need);
   const grant = { [GRANT_ENV]: String(units) };
-  if (!vitest) return { env: grant, line: "" };
+  if (!takesWorkers(counted)) return { env: grant, line: "" };
   const workers = vitestWorkers({
     env: { [WORKERS_ENV]: env[WORKERS_ENV] },
     grant: { ...asked, units },

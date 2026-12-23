@@ -50,7 +50,7 @@ const log = flag("--log");
 const expected = flag("--expect")?.split(",") ?? [];
 const asked = JSON.parse(flag("--grant") ?? "null");
 const granted = asked
-  ? grantWorkers(process.env, asked, { vitest: expected.includes("vitest") })
+  ? grantWorkers(process.env, asked, { counted: expected })
   : null;
 if (granted?.line) {
   process.stderr.write(granted.line);

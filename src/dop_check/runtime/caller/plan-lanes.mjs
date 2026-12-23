@@ -1,5 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { adapterOf } from "../runner/adapters.mjs";
 
 /** @typedef {import("../runner/run-format.mjs").PlanPart} PlanPart */
 /** @typedef {import("../runner/burst-progress.mjs").Yardstick} Yardstick */
@@ -17,15 +18,15 @@ const MIXED_LANE = "tests";
  * The progress parts a run's parts count in, each once, so its share waits until each is known.
  *
  * @param {readonly PlanPart[]} parts - The parts
- * @returns {string[]} `turbo`, `vitest`, `e2e`
+ * @returns {string[]} The keys their adapters count under
  */
 export function countedParts(parts) {
-  return [...new Set(parts.map((p) => p.counts))];
+  return [...new Set(parts.map((p) => adapterOf(p.adapter).counts))];
 }
 
 /**
- * The lanes a run shows before it starts: the checks, the tests of each place and the e2e, each with
- * the total the plan or an earlier run knows.
+ * The lanes a run shows before it starts, in the order of its parts, each with the total the plan or
+ * an earlier run knows. Parts that run together in one place show as one lane.
  *
  * @param {{ parts: readonly PlanPart[], here: readonly PlanPart[] | null, there: readonly PlanPart[] | null,
  *   apart: readonly PlanPart[], pasts: { main: Yardstick | null, here?: Yardstick | null,
@@ -37,48 +38,44 @@ export function countedParts(parts) {
 export function plannedLanes({ parts, here, there, apart, pasts }) {
   const remote = there !== null;
   const kept = here ?? [];
-  const at = (/** @type {PlanPart} */ part) =>
-    !remote || kept.includes(part) ? "local" : "remote";
-  const total = (/** @type {string} */ counts) =>
-    pasts.main?.parts[counts]?.total ?? null;
+  const mixes = (/** @type {PlanPart} */ part) => adapterOf(part.adapter).mixes;
+  const totalIn = (
+    /** @type {Yardstick | null | undefined} */ past,
+    /** @type {PlanPart} */ part,
+  ) => past?.parts[adapterOf(part.adapter).counts]?.total ?? null;
+
   /** @type {PlannedLane[]} */
   const lanes = [];
-  for (const part of parts.filter((p) => p.counts === "turbo"))
-    lanes.push({
-      kind: part.lane,
-      where: at(part),
-      total: part.total ?? total("turbo"),
-      exact: part.total !== undefined,
-    });
-  const tests = parts.filter((p) => p.counts === "vitest");
-  const hereTests = remote ? kept.filter((p) => p.counts === "vitest") : [];
-  if (hereTests.length > 0) {
-    const lane = hereTests[0]?.lane ?? MIXED_LANE;
-    lanes.push({
-      kind: hereTests.every((p) => p.lane === lane) ? lane : MIXED_LANE,
-      where: "local",
-      total: pasts.here?.parts["vitest"]?.total ?? null,
-      exact: false,
-    });
-  }
-  if (
-    tests.length > 0 &&
-    (!remote || kept.length === 0 || there.some((p) => p.counts === "vitest"))
-  )
-    lanes.push({
-      kind: MIXED_LANE,
-      where: remote ? "remote" : "local",
-      total: total("vitest"),
-      exact: false,
-    });
-  for (const part of parts.filter((p) => p.counts === "e2e"))
-    if (part.certain || apart.includes(part))
+  let mixed = false;
+  for (const part of parts) {
+    if (!mixes(part)) {
+      if (!part.certain && !apart.includes(part)) continue;
       lanes.push({
         kind: part.lane,
-        where: at(part),
-        total: pasts.apart?.parts["e2e"]?.total ?? total("e2e"),
+        where: !remote || kept.includes(part) ? "local" : "remote",
+        total: part.total ?? totalIn(pasts.apart, part) ?? totalIn(pasts.main, part),
+        exact: part.total !== undefined,
+      });
+      continue;
+    }
+    if (mixed) continue;
+    mixed = true;
+    const [first, ...rest] = remote ? kept.filter(mixes) : [];
+    if (first)
+      lanes.push({
+        kind: rest.every((p) => p.lane === first.lane) ? first.lane : MIXED_LANE,
+        where: "local",
+        total: totalIn(pasts.here, first),
         exact: false,
       });
+    if (!remote || kept.length === 0 || there.some(mixes))
+      lanes.push({
+        kind: MIXED_LANE,
+        where: remote ? "remote" : "local",
+        total: totalIn(pasts.main, part),
+        exact: false,
+      });
+  }
   return lanes;
 }
 
