@@ -1,0 +1,18 @@
+{
+  "budget": 5,
+  "smallBelow": 25,
+  "smallBelowE2e": 3,
+  "smallLeast": 2,
+  "need": {
+    "test:small": 1,
+    "test:large": 4,
+    "related:small": 4,
+    "related:large": 4,
+    "verify:small": 1,
+    "verify:large": 4,
+    "full:large": 4,
+    "e2e:small": 2,
+    "e2e:large": 4,
+    "checks": 1
+  }
+}
