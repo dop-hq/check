@@ -165,7 +165,8 @@ function startServer(command, { cwd, env, print, readyMs }) {
     tail: () => last.trimEnd(),
     async stop() {
       stopped = true;
-      child.stdin.end();
+      // The guard ends the group; the end of its stdin does so only when this process is killed.
+      child.kill("SIGTERM");
       await closed;
     },
   };
@@ -209,7 +210,8 @@ export async function runServed(
   };
   for (const s of signals) process.on(s, onSignal);
 
-  const workers = workersEnv ? env[workersEnv] : undefined;
+  // A machine that neither granted workers nor is the run's alone: one, for the server and its tests.
+  const workers = workersEnv ? env[workersEnv] || "1" : undefined;
   const print = (/** @type {string} */ text) => {
     if (runDir) appendFileSync(join(runDir, SERVE_LOG), text);
     else process.stderr.write(text);

@@ -24,17 +24,28 @@ console.log("told " + process.env.DOP_CHECK_SERVE_WORKERS + " workers");
 console.log('{"just":"a log line"}');
 console.error("building");
 if (mode.fail) { console.error("no such module"); process.exit(3); }
+const servers = [];
 const ports = await Promise.all(Array.from({ length: count }, () => new Promise((up) => {
   const one = spawn(process.execPath, ["server.mjs"], { stdio: ["ignore", "pipe", "inherit"] });
+  servers.push(one);
   note(one.pid);
   one.stdout.on("data", (text) => up(String(text).trim()));
 })));
 if (mode.mute) await new Promise(() => setInterval(() => {}, 1000));
 console.log(JSON.stringify({ version: mode.version ?? 2, env: { PORTS: ports.join(",") }, workers: count }));
+if (mode.slow) process.on("SIGTERM", () => {
+  // ends when its servers have, and does not tell them to
+  const left = setInterval(() => { if (servers.every((one) => one.exitCode !== null)) { clearInterval(left); process.exit(0); } }, 20);
+});
 if (mode.dies) setTimeout(() => process.exit(0), 300);
 setInterval(() => {}, 1000);
 `;
 const SERVER = `import { createServer } from "node:http";
+import { appendFileSync, readFileSync } from "node:fs";
+if (JSON.parse(readFileSync("mode.json", "utf8")).slow) process.on("SIGTERM", () => setTimeout(() => {
+  appendFileSync(process.env.HOME + "/ended", process.pid + "\\n");
+  process.exit(0);
+}, 1000));
 const server = createServer((_, answer) => answer.end("hello"));
 server.listen(0, "127.0.0.1", () => console.log(server.address().port));
 `;
@@ -101,7 +112,12 @@ describe("the server of a project's e2e tests", { timeout: 60_000 }, () => {
     });
     project.installVitest();
   });
-  afterEach(() => project.remove());
+  afterEach(() => {
+    // What a failed test left running
+    if (existsSync(join(project.dir, "pids")))
+      for (const pid of pids().filter(alive)) process.kill(pid, "SIGKILL");
+    project.remove();
+  });
   const mode = (value: object) =>
     project.write({ "mode.json": JSON.stringify(value) });
   const record = (folder: string) =>
@@ -113,6 +129,29 @@ describe("the server of a project's e2e tests", { timeout: 60_000 }, () => {
       .map(Number);
   const serveLog = (folder: string) =>
     readFileSync(join(folder, "serve.log"), "utf8");
+  /** The body itself, as a target or dop-burst starts it. */
+  const startBody = (workers: string) => {
+    const body = spawn(
+      process.execPath,
+      [
+        join(RUNTIME, "runner/retry.mjs"),
+        "playwright",
+        `--around=${JSON.stringify({ serve: ["node", "serve.mjs"] })}`,
+        "--launch",
+        "node_modules/@playwright/test/cli.js",
+        "test",
+      ],
+      {
+        cwd: project.root,
+        env: { ...project.env, DOP_CHECK_PLAYWRIGHT_WORKERS: workers },
+        stdio: "ignore",
+      },
+    );
+    const ended = new Promise((resolve) =>
+      body.on("exit", (code, by) => resolve(by ?? code)),
+    );
+    return { body, ended };
+  };
   const WORKERS = { DOP_CHECK_GRANT_WORKERS: "2" };
 
   it.each([
@@ -228,6 +267,34 @@ test("waits", async () => { await new Promise((r) => setTimeout(r, 1500)); expec
     expect(record(red.folder).outcome).toBe("error");
   });
 
+  it("is told of one worker where the machine names none, and the tests take one", async () => {
+    project.write({
+      "e2e/a.spec.ts": spec(
+        `for (const n of [1, 2, 3]) test("again " + n, async () => expect(await hello()).toBe("hello"));\n`,
+      ),
+    });
+    expect(await startBody("").ended).toBe(0);
+    expect(pids()).toHaveLength(2);
+  });
+
+  it("asks every process of the server to end, and the run waits until they have", async () => {
+    mode({ slow: true });
+    project.write({
+      "e2e/a.spec.ts": spec(
+        `test("is served too", async () => expect(await hello()).toBe("hello"));\n`,
+      ),
+    });
+    const how = await startBody("2").ended;
+    // Looked at once and at once: a server that is only about to end is one that outlived its run.
+    const left = pids().filter(alive);
+    expect(how).toBe(0);
+    expect(left).toEqual([]);
+    const ended = readFileSync(join(project.dir, "ended"), "utf8");
+    expect(ended.trim().split("\n").map(Number).sort()).toEqual(
+      pids().slice(1).sort(),
+    );
+  });
+
   it.each(["SIGTERM", "SIGKILL"] as const)(
     "is gone when its run is ended by %s",
     async (signal) => {
@@ -240,26 +307,7 @@ test("hangs", async () => {
   await new Promise((r) => setTimeout(r, 20000));
 });\n`,
       });
-      // the body itself, as a target or dop-burst starts it
-      const body = spawn(
-        process.execPath,
-        [
-          join(RUNTIME, "runner/retry.mjs"),
-          "playwright",
-          `--around=${JSON.stringify({ serve: ["node", "serve.mjs"] })}`,
-          "--launch",
-          "node_modules/@playwright/test/cli.js",
-          "test",
-        ],
-        {
-          cwd: project.root,
-          env: { ...project.env, DOP_CHECK_PLAYWRIGHT_WORKERS: "1" },
-          stdio: "ignore",
-        },
-      );
-      const ended = new Promise((resolve) =>
-        body.on("exit", (code, by) => resolve(by ?? code)),
-      );
+      const { body, ended } = startBody("1");
       const hangs = join(project.dir, "hangs");
       await expect
         .poll(() => existsSync(hangs), { timeout: 20_000 })

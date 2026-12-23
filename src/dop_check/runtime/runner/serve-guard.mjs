@@ -1,7 +1,7 @@
 /**
  * Holds a project's server: `node serve-guard.mjs <command…>`, started as the leader of a process group
- * of its own. The group ends when this process's stdin closes, which also happens when the run that
- * holds the other end is killed, so no server outlives its run.
+ * of its own. The group ends when the run signals this process, and when its stdin closes: that is the
+ * end of a run that was killed, so no server outlives its run.
  */
 
 import { spawn } from "node:child_process";
