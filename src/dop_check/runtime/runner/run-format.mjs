@@ -1,5 +1,5 @@
 /**
- * What crosses between the caller of a run and a repo's rules, as JSON (`docs/agents/run-rules.md`
+ * What crosses between the caller of a run and a repo's rules, as JSON (`docs/rules.md`
  * describes it): the rules answer `plan` with a {@link Plan}, and a {@link Result} with a
  * {@link Settlement}. The caller imports nothing that plans a kind, names its parts or decides a stamp.
  */

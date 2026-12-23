@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/** The folder the runner's checkout ignores: RWX takes the run definition from the call. */
+/** The folder a target's checkout may have beside the project's files: its own run definition. */
 export const RUNNER_HIDDEN = ".rwx";
 
 /**

@@ -45,17 +45,21 @@ const passed = Object.fromEntries(
     .map((a) => [a.slice(0, a.indexOf("=")), a.slice(a.indexOf("=") + 1)]),
 );
 if (env.FAKE_EXIT) process.exit(Number(env.FAKE_EXIT));
-const folder =
-  valueOf("--artifacts-out") ?? mkdtempSync(join(tmpdir(), "fake-burst-"));
+const artifactsOut = valueOf("--artifacts-out");
 
 if (!own.includes("--always")) {
   const r = spawnSync(command[0], command.slice(1), {
-    env: { ...env, ...passed, DOP_BURST_ARTIFACTS: folder },
+    env: {
+      ...env,
+      ...passed,
+      ...(artifactsOut ? { DOP_BURST_ARTIFACTS: artifactsOut } : {}),
+    },
     stdio: "inherit",
   });
   process.exit(r.status ?? 1);
 }
 
+const folder = artifactsOut ?? mkdtempSync(join(tmpdir(), "fake-burst-"));
 const root = spawnSync("git", ["rev-parse", "--show-toplevel"], {
   encoding: "utf8",
 }).stdout.trim();

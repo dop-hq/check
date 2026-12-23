@@ -21,11 +21,13 @@ function burstBin(env = process.env) {
  * @returns {Promise<number>} Exit code
  */
 export function runBurst(args, { cwd, env, output }) {
+  // The run folder of a run around this one is not this run's.
+  const { DOP_BURST_ARTIFACTS: _folder, ...own } = env;
   return startChild({
     command: burstBin(env),
     args,
     cwd,
-    env,
+    env: own,
     ...(output ? { output } : {}),
     name: "burst",
   });

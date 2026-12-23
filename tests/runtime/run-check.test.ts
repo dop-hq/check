@@ -18,7 +18,7 @@ if (code !== "0") console.log([
   "AssertionError: expected 28 to be 32 // Object.is equality",
   " ❯ tests/a.test.ts:41:20",
 ].join("\\n"));
-writeFileSync(join(folder, "results.json"), JSON.stringify({ numTotalTests: 3, numPassedTests: code === "0" ? 3 : 2, testResults: [] }));
+if (folder) writeFileSync(join(folder, "results.json"), JSON.stringify({ numTotalTests: 3, numPassedTests: code === "0" ? 3 : 2, testResults: [] }));
 process.exit(Number(code));
 `;
 
@@ -129,6 +129,12 @@ describe("a call of dop check", { timeout: 60_000 }, () => {
     const { exit } = project.check(["test"], { env: { CI: "true" } });
     expect(exit).toBe(0);
     expect(existsSync(project.calls)).toBe(false);
+  });
+
+  it("writes nothing into the run folder of a run around it", () => {
+    const outer = join(project.dir, "outer");
+    project.check(["test", "--log"], { env: { DOP_BURST_ARTIFACTS: outer } });
+    expect(existsSync(outer)).toBe(false);
   });
 
   it("removes a test run's folder after three days, and no other kind's", () => {
