@@ -1,0 +1,16 @@
+{
+  "name": "dop-check-runtime",
+  "private": true,
+  "type": "module",
+  "description": "Development tools of the runtime under src/dop_check/runtime; nothing of it is published to npm",
+  "license": "MIT",
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@types/node": "^26.0.0",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2"
+  }
+}
