@@ -81,16 +81,80 @@ export function noteStamp(runDir, stamp) {
 }
 
 /**
+ * What a call expected of its run, and how the run kept to it.
+ *
+ * @typedef {import("./run-intent.mjs").Intent & { check: import("./run-intent.mjs").IntentCheck }} HeldIntent
+ */
+
+/**
+ * Note into a run folder how the run kept to its intent.
+ *
+ * @param {string | null | undefined} runDir - The run folder
+ * @param {HeldIntent} intent - The intent and its check
+ */
+export function noteIntent(runDir, intent) {
+  if (!runDir) return;
+  const path = join(runDir, RESULT_FILE);
+  try {
+    writeWhole(path, { ...readJsonObject(path), intent });
+  } catch {
+    // as notePart
+  }
+}
+
+/**
+ * The fields of `run.json` that say what a run was for.
+ *
+ * @param {HeldIntent | undefined} intent - The noted intent, undefined for a call that said none
+ * @returns {Record<string, unknown>} The fields
+ */
+export function intentFields(intent) {
+  return {
+    intent: intent?.name ?? "unknown",
+    expect_red: intent?.expectRed ?? [],
+    intent_check: intent?.check ?? {
+      unexpected_green: [],
+      unexpected_red: [],
+    },
+  };
+}
+
+/**
+ * Bring the record of a run that ended here in line with its intent, which is held against it after
+ * the record was written.
+ *
+ * @param {string} folder - The run folder
+ * @param {number} code - The exit code of the whole run
+ */
+export function settleIntent(folder, code) {
+  const { intent } = readNotes(folder);
+  const record = readJsonObject(join(folder, "run.json"));
+  if (!intent || !record) return;
+  const { holds } = intent.check;
+  writeRunJson(folder, {
+    ...intentFields(intent),
+    ...(holds === null ? {} : { exit_code: code }),
+    ...(holds !== null &&
+    ["passed", "failed"].includes(String(record["outcome"]))
+      ? { outcome: holds ? "passed" : "failed" }
+      : {}),
+  });
+}
+
+/**
  * What a run folder's notes hold.
  *
  * @param {string} runDir - The run folder
- * @returns {{ parts: Part[], stamp?: Stamp }} The noted parts and stamp
+ * @returns {{ parts: Part[], stamp?: Stamp, intent?: HeldIntent }} The noted parts, stamp and intent
  */
 export function readNotes(runDir) {
   const noted = readJsonObject(join(runDir, RESULT_FILE)) ?? {};
   return {
     parts: Array.isArray(noted["parts"]) ? noted["parts"] : [],
     ...(noted["stamp"] ? { stamp: /** @type {Stamp} */ (noted["stamp"]) } : {}),
+    ...(noted["intent"]
+      ? { intent: /** @type {HeldIntent} */ (noted["intent"]) }
+      : {}),
   };
 }
 

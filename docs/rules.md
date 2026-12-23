@@ -58,6 +58,7 @@ A field that is renamed or removed, or that changes its meaning, raises it.
 | `adapter` | `vitest` or `playwright` when the script is that framework's own; `null` for a script of the project's own, which counts and retries by itself. |
 | `configured` | The framework's config reads [the environment](#environment) itself, so no reporter, no output folder and no worker count is added to its command. |
 | `wrap` | `here` and `there`: whether the body is wrapped to leave a `run.json`. |
+| `intent` | Optional: what the call expects of its result, or `null`. |
 | `files` | The files it runs, or `null` when it does not name them. |
 | `routeCount` | The number of files its route is weighed by, or `null`. |
 | `size` | What its workers follow from: `count`, `wide`, `below`, and the policy's worker keys `small` and `large`. |
@@ -70,6 +71,10 @@ A field that is renamed or removed, or that changes its meaning, raises it.
 | `parts` | Its parts, in the order a record lists them. |
 | `lanes` | The lane of a Vitest project's files by the start of the project's name; `unit` for the rest. |
 | `notices` | Lines the digest repeats at its head. |
+
+An `intent` has a `name` (`red`, `wip`, `regression` or `null`) and `expectRed`, a list of `<part of a file>::<part of a name>`.
+It needs an `adapter`, whose outcome the run is held against; a script of the project's own judges its tests itself.
+`record.intent_check` in the `Result` says how the run kept to it, so the rules can refuse a stamp to a run that was green because its tests were red.
 
 A part has a `name`, an `adapter` (`vitest`, `playwright` or `turbo`), a `lane` and `certain`, which says whether the lane is known before the run starts.
 `task`, `skip`, `total` and `env` are optional.

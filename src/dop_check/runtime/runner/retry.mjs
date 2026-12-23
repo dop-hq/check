@@ -15,6 +15,8 @@ import { frameworkOf } from "./adapters.mjs";
 import { appendFlaky, ledgerPath } from "./flaky-ledger.mjs";
 import { noRetry } from "./machine-switches.mjs";
 import { retryProgressFile } from "./reporter-counter.mjs";
+import { checkIntent, retriable } from "./run-intent.mjs";
+import { noteIntent } from "./run-result.mjs";
 
 /**
  * The isolated retry of a run's reds. After a run is red, each unit with a red test runs once more
@@ -229,7 +231,8 @@ export function shaOf(cwd) {
 /**
  * Run a framework with the isolated retry of its reds: started so that it leaves its outcome, then,
  * when red, each red unit alone ({@link retryReds}). A run whose caller reads the outcome itself or
- * whose machine retries nothing starts bare.
+ * whose machine retries nothing starts bare. A run with an intent is held against it, and what has to
+ * be red does not run again.
  *
  * @param {object} run - The run
  * @param {Framework} run.framework - What it is
@@ -241,7 +244,9 @@ export function shaOf(cwd) {
  * @param {string} [run.runDir] - The run folder, empty for none
  * @param {(text: string) => void} [run.write] - Where the retry's report goes
  * @param {string | undefined} [run.progressFile] - The run's progress file
- * @returns {Promise<number>} 0 when it is green or every red unit was green alone, else its exit code
+ * @param {import("./run-intent.mjs").Intent | null} [run.intent] - What the call expects of its result
+ * @returns {Promise<number>} 0 when it is green, every red unit was green alone or it kept to an intent
+ *   that wants reds, else its exit code
  */
 export async function runRetried({
   framework,
@@ -252,17 +257,20 @@ export async function runRetried({
   runDir = "",
   write = (t) => process.stderr.write(t),
   progressFile = env["DOP_CHECK_PROGRESS_FILE"],
+  intent = null,
 }) {
-  if (noRetry(env) || framework.owned(env)) return start({});
+  if (!intent && (noRetry(env) || framework.owned(env))) return start({});
   const dir = mkdtempSync(join(tmpdir(), "dop-check-outcome-"));
   try {
     const own = framework.leaves({ dir, runDir });
     const code = await start(own.env);
-    if (code === 0) return 0;
+    if (code === 0 && !intent) return 0;
+    // Without an outcome the run died before it ended, and nothing is retried.
+    const outcome = framework.outcome(own.file);
     let alone = 0;
     const settled = await retryReds({
-      // Without an outcome the run died before it ended, and nothing is retried.
-      outcome: framework.outcome(own.file),
+      outcome:
+        code === 0 ? null : intent ? retriable(intent, outcome) : outcome,
       run: async (unit) => {
         alone += 1;
         const place = join(dir, `alone-${String(alone)}`);
@@ -283,7 +291,15 @@ export async function runRetried({
       write,
       progressFile,
     });
-    return settled.passed ? 0 : code;
+    const ended = settled.passed ? 0 : code;
+    if (!intent) return ended;
+    const check = checkIntent(intent, outcome, settled);
+    noteIntent(runDir, { ...intent, check });
+    if (check.holds === null) return ended;
+    write(
+      `INTENT ${check.holds ? "MET" : "NOT MET"} (${String(check.expected_red.length)} red as expected)\n`,
+    );
+    return check.holds ? 0 : code || 1;
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -292,19 +308,28 @@ export async function runRetried({
 /** The outcome of a run that should have left one and did not. @type {Outcome} */
 const NOTHING_RAN = { ended: false, problems: [], tests: [] };
 
+/** The flag of this file that carries a call's intent. */
+const INTENT_FLAG = "--intent=";
+
 /**
  * A run of a framework with its isolated retry, as one command for Node on a target.
  *
  * @param {string} adapter - The framework's name in the plan
  * @param {string[]} argv - Its script and arguments
- * @param {{ configured: boolean, dir: string }} options - Whether its config reads the environment
- *   itself, and the folder of the runner files there
+ * @param {{ configured: boolean, dir: string, intent?: import("./run-intent.mjs").Intent | null }} options -
+ *   Whether its config reads the environment itself, the folder of the runner files there, and what
+ *   the call expects of its result
  * @returns {string[]} The arguments
  */
-export function retriedCommand(adapter, argv, { configured, dir }) {
+export function retriedCommand(
+  adapter,
+  argv,
+  { configured, dir, intent = null },
+) {
   return [
     join(dir, "retry.mjs"),
     adapter,
+    ...(intent ? [`${INTENT_FLAG}${JSON.stringify(intent)}`] : []),
     ...(configured ? [] : ["--launch"]),
     ...(frameworkOf(adapter)?.command(argv, {
       configured: true,
@@ -329,12 +354,13 @@ function startInherited([command = "", ...args], env) {
   });
 }
 
-// The body of a test run on a target: `node retry.mjs <adapter> [--launch] <script> <args…>`. `--launch`
-// stands for a project whose config knows nothing of `dop check`.
+// The body of a test run on a target: `node retry.mjs <adapter> [--intent=<json>] [--launch] <script>
+// <args…>`. `--launch` stands for a project whose config knows nothing of `dop check`.
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   const [adapter = "", ...own] = process.argv.slice(2);
   const framework = frameworkOf(adapter);
   if (!framework) throw new Error("no framework named");
+  const said = own[0]?.startsWith(INTENT_FLAG) ? own.shift() : undefined;
   const configured = own[0] !== "--launch";
   const argv = configured ? own : own.slice(1);
   process.exit(
@@ -356,6 +382,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
           ],
           env,
         ),
+      intent: said ? JSON.parse(said.slice(INTENT_FLAG.length)) : null,
       sha: shaOf(process.cwd()),
       runDir: process.env["DOP_CHECK_RUN_DIR"] ?? "",
     }),

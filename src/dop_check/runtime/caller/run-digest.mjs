@@ -13,6 +13,7 @@ import { stripVTControlCharacters } from "node:util";
 import { READERS, redsOf } from "./digest-readers.mjs";
 import { countsOf, partsLine, placeLine } from "../runner/run-result.mjs";
 import { runsDir } from "../runner/runs-dir.mjs";
+import { sameFile } from "../runner/same-file.mjs";
 
 /**
  * The digest of a call: the run's log stays in its run folder, and the call prints a short
@@ -154,6 +155,9 @@ export function groupReds(reds) {
  * @property {Map<string, import("./digest-readers.mjs").Artefact>} artefacts - Per red's `where`
  * @property {Red[]} [reds] - The reds a JSON report names, listed beside those of the log
  * @property {import("../runner/run-result.mjs").Place} [place] - Where the run ran, as `run.json` records it
+ * @property {string} [intent] - What the run was for, `unknown` when the call named only its reds
+ * @property {import("../runner/run-intent.mjs").IntentCheck} [check] - How it kept to that, for a call that
+ *   said what it expects
  * @property {import("../runner/run-format.mjs").Part[]} [parts] - Its parts, as `run.json` records them
  */
 
@@ -197,6 +201,9 @@ function readFacts(folder, log) {
     reds: readers.flatMap((r) => r.reds?.(results, meta?.worktree) ?? []),
     ...(meta?.place ? { place: meta.place } : {}),
     ...(Array.isArray(meta?.parts) ? { parts: meta.parts } : {}),
+    ...(meta?.intent_check?.holds === undefined
+      ? {}
+      : { intent: String(meta.intent), check: meta.intent_check }),
   };
 }
 
@@ -206,16 +213,6 @@ const lineWith = (/** @type {string} */ log, /** @type {RegExp} */ re) =>
     .split("\n")
     .find((l) => re.test(l))
     ?.trim();
-
-/**
- * Whether two spellings name one file: one source may spell more of its path than the other.
- *
- * @param {string} a - A file path
- * @param {string} b - Another
- * @returns {boolean} True when one ends in the other
- */
-const sameFile = (a, b) =>
-  a === b || a.endsWith(`/${b}`) || b.endsWith(`/${a}`);
 
 /**
  * Whether two reds are one test, however each source spells the path through its groups. The
@@ -313,15 +310,14 @@ function flakyIds(log) {
 }
 
 /**
- * Whether a red is one of the flaky tests a run named: `file::group > title`, `file::*` for a
- * whole file.
+ * Whether a red is one of the tests a run named: `file::group > title`, `file::*` for a whole file.
  *
  * @param {Red} red - A parsed red
- * @param {string[]} flaky - The flaky ids the log printed
- * @returns {boolean} True when the red passed on its isolated retry
+ * @param {string[]} ids - The ids the run named
+ * @returns {boolean} True when one of them is the red's
  */
-function isFlaky(red, flaky) {
-  return flaky.some((id) => {
+function isNamed(red, ids) {
+  return ids.some((id) => {
     const [file = "", ...rest] = id.split("::");
     const name = rest.join("::");
     return name === "*"
@@ -354,10 +350,15 @@ export function digestText({
   const seen = allReds(parseReds(log), facts.reds ?? []);
   // A flaky test failed in this run first: a report of another test is a fixture some test printed.
   const flaky = flakyIds(log).filter((id) =>
-    seen.some((red) => isFlaky(red, [id])),
+    seen.some((red) => isNamed(red, [id])),
   );
   // A flaky test's first failure is in the log, but it is no red of the run.
-  const reds = seen.filter((red) => !isFlaky(red, flaky));
+  const lasting = seen.filter((red) => !isNamed(red, flaky));
+  const { check } = facts;
+  const wanted = lasting.filter((red) =>
+    isNamed(red, check?.expected_red ?? []),
+  );
+  const reds = lasting.filter((red) => !wanted.includes(red));
   const groups = groupReds(reds);
   const counts =
     facts.total === null
@@ -375,6 +376,7 @@ export function digestText({
       : `result: exit ${String(code)}${facts.outcome ? ` · outcome ${facts.outcome}` : ""}${counts.map((c) => ` · ${c}`).join("")} · ${min(wallMs)} min · slot waited ${min(waitedMs)} min`,
   );
   out.push(...lines);
+  if (check) out.push(...intentLines(facts.intent ?? "unknown", check, all));
   for (const note of ["SUITE ERROR", "FLAKY LEDGER ERROR"]) {
     const found = lineWith(log, new RegExp(`^${note}`));
     if (found) out.push(found);
@@ -385,11 +387,64 @@ export function digestText({
     );
   if (reds.length > 0)
     out.push(`reds: ${String(reds.length)} in ${String(groups.length)} groups`);
-  else if (code !== 0)
+  // An intent that was not met says itself what is wrong.
+  else if (code !== 0 && check?.holds !== false)
     out.push(
       `reds: no red parsed (exit ${String(code)}), see ${join(folder, "log.txt")}`,
     );
   else out.push("reds: none");
+  out.push(...groupLines(groups, { facts, folder, all }));
+  if (wanted.length > 0) {
+    const asWanted = groupReds(wanted);
+    out.push(
+      `red as expected: ${String(wanted.length)} in ${String(asWanted.length)} groups`,
+      ...groupLines(asWanted, { facts, folder, all }),
+    );
+  }
+  return `${out.join("\n")}\n`;
+}
+
+/**
+ * What a digest says of a run's intent.
+ *
+ * @param {string} intent - What the run was for
+ * @param {import("../runner/run-intent.mjs").IntentCheck} check - How it kept to that
+ * @param {boolean} all - Whether every test is named, however many
+ * @returns {string[]} The lines
+ */
+function intentLines(intent, check, all) {
+  const named = (/** @type {string} */ what, /** @type {string[]} */ ids) =>
+    ids.length === 0
+      ? []
+      : [
+          `${what}: ${String(ids.length)}: ${(all ? ids : ids.slice(0, MAX_GROUPS)).join("; ")}${all || ids.length <= MAX_GROUPS ? "" : "; …"}`,
+        ];
+  const kept =
+    check.holds === null ? "" : check.holds ? " · met" : " · not met";
+  return [
+    `intent: ${intent}${kept}`,
+    ...named("green, expected red", check.unexpected_green),
+    ...(check.holds === null
+      ? []
+      : [
+          ...named("did not run", check.unexpected_skip),
+          ...named("not in the run", check.missing),
+          ...named("broken", check.problems),
+        ]),
+  ];
+}
+
+/**
+ * The groups of a digest's reds, each by its first.
+ *
+ * @param {ReturnType<typeof groupReds>} groups - The groups
+ * @param {{ facts: Facts, folder: string, all: boolean }} run - What the run left, its folder, and
+ *   whether every group is listed
+ * @returns {string[]} The lines
+ */
+function groupLines(groups, { facts, folder, all }) {
+  /** @type {string[]} */
+  const out = [];
   const shown = all ? groups : groups.slice(0, MAX_GROUPS);
   for (const group of shown) {
     const [head, ...rest] = group.tests;
@@ -412,7 +467,7 @@ export function digestText({
     out.push(
       `… ${String(groups.length - shown.length)} more groups in ${join(folder, "handback.md")}`,
     );
-  return `${out.join("\n")}\n`;
+  return out;
 }
 
 /**

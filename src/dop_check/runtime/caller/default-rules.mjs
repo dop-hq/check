@@ -6,6 +6,7 @@ import { USAGE_EXIT } from "./ask-rules.mjs";
 import { selectRelated } from "./select-related.mjs";
 import { literally, piecesOf } from "../runner/playwright-args.mjs";
 import { FORMAT_VERSION, readFormat } from "../runner/run-format.mjs";
+import { IntentError, decides, readIntent } from "../runner/run-intent.mjs";
 
 /**
  * The rules of a project that names none, for Vitest and Playwright, as a command like any project's
@@ -147,7 +148,7 @@ function asFilter(word, { cwd, folder }) {
 /**
  * A plan of these rules: what every kind of theirs shares.
  *
- * @param {Pick<import("../runner/run-format.mjs").RunPlan, "kind" | "call" | "argv" | "adapter" | "files" | "size" | "parts">} own -
+ * @param {Pick<import("../runner/run-format.mjs").RunPlan, "kind" | "call" | "argv" | "adapter" | "intent" | "files" | "size" | "parts">} own -
  *   What this one says
  * @param {{ folder: string, root: string }} places - The project's folder and the checkout's root
  * @returns {Plan} The plan
@@ -213,14 +214,23 @@ function readE2eArgs(given, { cwd, folder, root }) {
 }
 
 /**
+ * A call as these rules read it.
+ *
+ * @typedef {object} Call
+ * @property {string} call - The call as its caller typed it
+ * @property {import("../runner/run-intent.mjs").Intent | null} intent - What it expects of its result
+ * @property {string[]} given - Its other arguments
+ */
+
+/**
  * Plan an e2e call.
  *
- * @param {string[]} given - Its arguments
+ * @param {Call} call - The call
  * @param {{ folder: string, root: string, cwd: string }} places - The project's folder, the checkout's
  *   root and the caller's folder
  * @returns {Plan} The plan
  */
-function planE2e(given, places) {
+function planE2e({ call, intent, given }, places) {
   const waits = given.find((arg) => WAITS.test(arg));
   if (waits)
     return answer(
@@ -237,9 +247,10 @@ function planE2e(given, places) {
   return planOf(
     {
       kind: "e2e",
-      call: ["dop check e2e", ...given].join(" "),
+      call,
       argv: [script, "test", ...args],
       adapter: "playwright",
+      intent,
       files,
       size: {
         count: files?.length ?? null,
@@ -264,13 +275,38 @@ function planE2e(given, places) {
  *   root and the caller's folder
  * @returns {Plan} The plan
  */
-export function planCall([kind = "", ...given], { folder, root, cwd }) {
-  if (kind === "e2e") return planE2e(given, { folder, root, cwd });
-  if (kind !== "test" && kind !== "related")
+export function planCall([kind = "", ...args], places) {
+  if (!["test", "related", "e2e"].includes(kind))
     return answer(
       USAGE_EXIT,
       `no kind «${kind}»; without rules of its own a project has test, related and e2e`,
     );
+  try {
+    const { intent, rest } = readIntent(args);
+    const call = {
+      call: ["dop check", kind, ...args].join(" "),
+      intent,
+      given: rest,
+    };
+    return kind === "e2e"
+      ? planE2e(call, places)
+      : planVitest(kind, call, places);
+  } catch (error) {
+    if (!(error instanceof IntentError)) throw error;
+    return answer(USAGE_EXIT, error.message);
+  }
+}
+
+/**
+ * Plan a call for Vitest.
+ *
+ * @param {string} kind - `test` or `related`
+ * @param {Call} call - The call
+ * @param {{ folder: string, root: string, cwd: string }} places - The project's folder, the checkout's
+ *   root and the caller's folder
+ * @returns {Plan} The plan
+ */
+function planVitest(kind, { call, intent, given }, { folder, root, cwd }) {
   const endless = given.find((arg) => ENDLESS.test(arg));
   if (endless)
     return answer(USAGE_EXIT, `${endless} never ends, and a run holds workers`);
@@ -306,7 +342,8 @@ export function planCall([kind = "", ...given], { folder, root, cwd }) {
       notice = `related: the whole suite, ${selected.whole}`;
     } else if (selected.files.length === 0)
       return answer(
-        0,
+        // A run that has to show a red shows none by not running.
+        intent && decides(intent) ? 1 : 0,
         `related: nothing a test could reach changed since ${selected.base ?? "the last commit"}; nothing ran`,
       );
     else
@@ -324,9 +361,10 @@ export function planCall([kind = "", ...given], { folder, root, cwd }) {
   return planOf(
     {
       kind,
-      call: ["dop check", kind, ...given].join(" "),
+      call,
       argv,
       adapter: "vitest",
+      intent,
       files: named?.every((file) => TEST_FILE.test(file)) ? named : null,
       size: {
         count,

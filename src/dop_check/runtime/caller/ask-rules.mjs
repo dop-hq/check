@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { REMOTE_FAILED_EXIT } from "../runner/remote-result.mjs";
 import { adapterOf, frameworkOf } from "../runner/adapters.mjs";
 import { FORMAT_VERSION, readFormat } from "../runner/run-format.mjs";
+import { assertIntent } from "../runner/run-intent.mjs";
 
 /** Exit code of a call nobody can read (EX_USAGE). */
 export const USAGE_EXIT = 64;
@@ -29,16 +30,24 @@ function callRules([command = "", ...own], args, { cwd, env, input = "" }) {
 }
 
 /**
- * Check that this version has every adapter a plan names, before anything starts.
+ * Check that this version has every adapter a plan names and can hold the run against its intent,
+ * before anything starts.
  *
  * @param {import("../runner/run-format.mjs").Plan} plan - The plan
  * @returns {import("../runner/run-format.mjs").Plan} The same plan
- * @throws {Error} When it names one this version does not have
+ * @throws {Error} When it cannot
  */
 function knownPlan(plan) {
   if ("answer" in plan) return plan;
   frameworkOf(plan.adapter);
   for (const part of plan.parts) adapterOf(part.adapter);
+  if (plan.intent) {
+    assertIntent(plan.intent);
+    if (plan.adapter === null)
+      throw new Error(
+        "an intent needs an adapter, whose outcome it is held against",
+      );
+  }
   return plan;
 }
 

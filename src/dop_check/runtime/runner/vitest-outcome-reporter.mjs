@@ -31,6 +31,32 @@ export default class OutcomeReporter {
   /** @param {import("vitest/node").Vitest} vitest - The run, its config resolved */
   onInit(vitest) {
     this.root = vitest.config.root;
+    this.pattern = vitest.config.testNamePattern;
+    this.narrowed = Boolean(vitest.config.tagsFilter?.length);
+  }
+
+  /** @param {ReadonlyArray<import("vitest/node").TestSpecification>} specs - The files the run is to run */
+  onTestRunStart(specs) {
+    if (specs.some((s) => s.testLines?.length || s.testIds?.length))
+      this.narrowed = true;
+  }
+
+  /**
+   * Vitest reports a test the call did not select as skipped. By a name pattern the two can be told
+   * apart; by lines or tags they cannot, and every skipped test is left out.
+   *
+   * @param {import("vitest/node").TestCase} test - A test
+   * @returns {boolean} Whether the call selected it
+   */
+  isSelected(test) {
+    if (STATUS[test.result().state] !== "skipped") return true;
+    if (this.narrowed) return false;
+    const { fullName } = test;
+    return (
+      !this.pattern ||
+      this.pattern.test(fullName.replaceAll(" > ", " ")) ||
+      this.pattern.test(fullName)
+    );
   }
 
   /** @param {import("vitest/node").TestModule} module - A test file @returns {string} Its path below the root */
@@ -59,12 +85,14 @@ export default class OutcomeReporter {
           red.map((module) => [this.pathOf(module), module.project?.name]),
         ),
         tests: testModules.flatMap((module) =>
-          [...module.children.allTests()].map((test) => ({
-            file: this.pathOf(module),
-            name: test.fullName,
-            project: module.project?.name,
-            status: STATUS[test.result().state],
-          })),
+          [...module.children.allTests()]
+            .filter((test) => this.isSelected(test))
+            .map((test) => ({
+              file: this.pathOf(module),
+              name: test.fullName,
+              project: module.project?.name,
+              status: STATUS[test.result().state],
+            })),
         ),
       }),
     );

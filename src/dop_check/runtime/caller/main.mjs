@@ -17,6 +17,9 @@ kinds of a project that names no rules of its own:
                                     or the named files
   e2e [<file>[:<line>]…] [playwright args]
                                     the named Playwright tests, else all
+each of them takes
+  --intent red|wip|regression       red: every test has to be red
+  --expect-red "<file>::<title>"    this test has to be red, and no other may be
 A project with rules (dop-check.json) names its own kinds.
 
 flags of every kind:

@@ -6,7 +6,13 @@ import process from "node:process";
 import { DESCRIBED, sizedBy } from "./adapters.mjs";
 import { collectEnv } from "./run-env.mjs";
 import { startRunMeta } from "./run-meta.mjs";
-import { countsOf, readNotes, readScope, runResult } from "./run-result.mjs";
+import {
+  countsOf,
+  intentFields,
+  readNotes,
+  readScope,
+  runResult,
+} from "./run-result.mjs";
 import { dedicatedRunner } from "./machine-switches.mjs";
 import { runnerRecord } from "./vitest-workers.mjs";
 import { workerCount } from "./worker-count.mjs";
@@ -108,10 +114,8 @@ startRunMeta({
         cpus: availableParallelism(),
         totalBytes: totalmem(),
       }),
-      intent: "unknown",
-      expect_red: [],
+      ...intentFields(notes.intent),
       task: flag("--task"),
-      intent_check: { unexpected_green: [], unexpected_red: [] },
       outcome,
       tests_found: report?.total ?? null,
       results_written: report !== null,

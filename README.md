@@ -31,9 +31,24 @@ reds: 1 in 1 groups
 - assertion · tests/draw.test.ts › draws a line — AssertionError: expected 28 to be 32 (tests/draw.test.ts:41)
 ```
 
+### A test that has to be red
+
+A test written before its code has to fail, and a call can say so:
+
+```sh
+dop check test src/draw.test.ts --intent red        # every test it runs has to be red
+dop check test --expect-red "draw.test.ts::a line"  # this one has to be red, and no other may be
+```
+
+The run is green when the expected tests are red.
+It is red when one of them is green, was skipped or is not there, and when a file does not load.
+An expected red runs no second time, and the digest shows it apart from the others with its error.
+`--expect-red` may stand more than once; its title is part of a name, or the whole one where a test has just that.
+`--intent regression` and `--intent wip` say in the record what a run was for and change nothing else.
+
 | Exit | Meaning |
 |---|---|
-| the tests' own | They ran; `0` is green. |
+| the tests' own | They ran; `0` is green, or red as the call expected. |
 | `64` | The call cannot be read. |
 | `76` | No workers in time; nothing ran. |
 | `78` | No verdict: neither red nor green. |

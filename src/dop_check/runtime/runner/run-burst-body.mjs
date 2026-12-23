@@ -39,6 +39,7 @@ import { unpackText } from "./pack-argument.mjs";
 import { runRetried, shaOf } from "./retry.mjs";
 import { saveHistory } from "./run-progress.mjs";
 import { RUN_LEDGER_FILE, TREE_FILE } from "./remote-result.mjs";
+import { settleIntent } from "./run-result.mjs";
 import { OUTPUT_TEED_ENV } from "./output-teed.mjs";
 import { SLOT_HELD_ENV } from "./run-limits.mjs";
 import { startChild } from "./start-child.mjs";
@@ -228,11 +229,13 @@ if (framework) {
       ),
     env,
     progressFile: progress?.file,
+    intent: spec.intent ?? null,
     sha: shaOf(targetCwd),
     runDir,
     write: (text) =>
       log ? appendFileSync(log, text) : process.stderr.write(text),
   });
+  if (runDir) settleIntent(runDir, code);
 } else {
   code = await start(wrappedCommand, wrappedArgs, env);
 }

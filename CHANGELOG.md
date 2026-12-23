@@ -8,3 +8,4 @@ During `0.x`, a minor version may break the format of the rules, `dop-check.json
 
 - `dop check <kind>` runs a project's tests through `dop-burst` and leaves a run folder.
 - `test` and `related` serve a project with Vitest and `e2e` one with Playwright, without a file of its own; `dop-check.json` names the rules of any other.
+- `--intent` and `--expect-red` say which tests have to be red, and hold the run against it.

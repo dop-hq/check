@@ -15,6 +15,7 @@
 | **adapter** | What `dop-check` knows of one tool a part runs: how it starts, counts, repeats a red and is recorded. |
 | **reader** | What the digest reads of one framework's log and report. |
 | **outcome** | How a framework's run ended, test by test, whatever its exit code says. |
+| **intent** | What a call expects of its result: `red`, `regression` or `wip`, and the tests that have to be red. |
 | **run folder** | The folder a run leaves: `log.txt`, `run.json`, `handback.md`, reports. |
 | **digest** | The short text a call prints in place of the log. |
 | **isolated retry** | What a red test belongs to, its Vitest file or the Playwright test itself with those it kept from running, run once more, alone on one worker. |

@@ -52,6 +52,8 @@ export const FORMAT_VERSION = 2;
  * @property {boolean} configured - The framework's config reads `dop check`'s environment itself, so its
  *   reporters and its worker count are not added to the command
  * @property {{ here: boolean, there: boolean }} wrap - Where the caller wraps the body to leave a `run.json`
+ * @property {import("./run-intent.mjs").Intent | null} [intent] - What the call expects of its result; only
+ *   with an `adapter`, whose outcome is held against it
  * @property {string[] | null} files - The files it runs, null when it does not name them
  * @property {number | null} routeCount - The files its route is weighed by
  * @property {PlanSize} size - What its workers follow from

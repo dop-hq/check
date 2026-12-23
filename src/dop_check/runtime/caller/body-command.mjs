@@ -46,5 +46,17 @@ export function bodySpec({ plan, root, folder, digest, sized, budget }) {
     wrap: plan.wrap.here,
     commitRun: plan.commit !== null,
     lanes: plan.lanes,
+    ...intentOf(plan),
   };
+}
+
+/**
+ * The intent of a plan as a body holds its run against it.
+ *
+ * @param {Pick<RunPlan, "intent" | "files">} plan - The plan
+ * @returns {{ intent?: import("../runner/run-intent.mjs").Intent }} The intent with the files the run
+ *   names, nothing for a call that says none
+ */
+export function intentOf({ intent, files }) {
+  return intent ? { intent: { ...intent, files } } : {};
 }
