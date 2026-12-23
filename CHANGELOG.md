@@ -1,0 +1,10 @@
+# Changelog
+
+During `0.x`, a minor version may break the format of the rules, `dop-check.json` and the environment a project reads; each such change is noted here with what to do.
+
+## [Unreleased]
+
+### Added
+
+- `dop check <kind>` runs a project's tests through `dop-burst` and leaves a run folder.
+- `test` and `related` serve a project with Vitest without a file of its own; `dop-check.json` names the rules of any other.

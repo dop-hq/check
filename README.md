@@ -1,0 +1,54 @@
+# dop-check
+
+`dop check` runs a project's tests through [`dop burst`](https://github.com/dop-hq/burst) and tells you what is red.
+
+- **A digest in place of the log.** The reds, grouped by their first error line, with the diff of an assertion.
+- **An isolated retry.** A red file runs once more, alone; when it is green then, the run passes and the test is listed as flaky.
+- **Progress.** `dop burst --status` shows the files, the reds and the time that is left.
+- **A run folder.** The log, the framework's report, the machine's load and a `run.json`.
+- **Here or on a target.** `dop-burst`'s policy decides, and the result is the same.
+
+## Use
+
+In a project with Vitest, without any configuration:
+
+```sh
+dop check test                      # the whole suite
+dop check test src/draw.test.ts     # one file
+dop check related                   # the tests that reach what changed since the default branch
+dop check related src/draw.ts       # the tests that reach one file
+dop check test --log                # the output as it comes, without a digest
+```
+
+A digest looks like this:
+
+```text
+command: dop check test   run folder: ~/dop-check-runs/2026-12-23-1a2b3c4-test-0915   session: none   HEAD: 1a2b3c4
+result: exit 1 · outcome failed · 41/42 passed · 0.4 min · slot waited 0.0 min
+reds: 1 in 1 groups
+- assertion · tests/draw.test.ts › draws a line — AssertionError: expected 28 to be 32 (tests/draw.test.ts:41)
+```
+
+| Exit | Meaning |
+|---|---|
+| the tests' own | They ran; `0` is green. |
+| `64` | The call cannot be read. |
+| `76` | No workers in time; nothing ran. |
+| `78` | No verdict: neither red nor green. |
+| `79` | Cancelled. |
+
+## Needs
+
+Python 3.12, Node.js, `dop-burst` and a git checkout.
+Installed beside [`dop-flow`](https://github.com/dop-hq/flow), the command is `dop check`; `dop-check` is the same command.
+A target gets the checkout without its installed packages, so its `prepare_cmd` in `dop-burst`'s policy installs them, for example with `npm ci`.
+
+## A project's own kinds
+
+`dop-check.json` pins the version and names the command that plans the project's own kinds of run: [The rules of a project](docs/rules.md).
+
+## More
+
+- [Architecture and premises](docs/adr/0001-architecture.md)
+- [Terms](CONTEXT.md)
+- [Contributing](CONTRIBUTING.md)
