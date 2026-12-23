@@ -61,6 +61,18 @@ describe("a run of several parts on a target", { timeout: 60_000 }, () => {
     ]);
   });
 
+  it("records on the target the parts a body notes on its own", () => {
+    const run = project.check(["all", "tests=green", "pages=green"], {
+      env: { RULES_PLAN: JSON.stringify({ ...PLAN, takesParts: false }) },
+    });
+    expect(run.exit, run.out + run.err).toBe(0);
+    expect(recorded(run)).toEqual([
+      "target",
+      "tests green target",
+      "pages green target",
+    ]);
+  });
+
   it("is red when a part was red, whatever its body ended with", () => {
     const run = project.check(["all", "tests=red", "pages=green"]);
     expect(run.exit).toBe(1);

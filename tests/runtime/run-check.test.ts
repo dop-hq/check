@@ -87,6 +87,24 @@ describe("a call of dop check", { timeout: 60_000 }, () => {
     );
   });
 
+  it.each([
+    ["0", 0, "green"],
+    ["1", 1, "red"],
+    ["78", 78, "not-run"],
+  ])(
+    "records a target's part by the code %s where no record came home",
+    (says, code, result) => {
+      const { exit, folder } = project.check(["test", says], {
+        env: { FAKE_ROUTE: TO_TARGET, FAKE_LOSE: "run.json" },
+      });
+      expect(exit).toBe(code);
+      const record = JSON.parse(readFileSync(join(folder, "run.json"), "utf8"));
+      expect(record.parts).toEqual([
+        expect.objectContaining({ name: "tests", where: "target", result }),
+      ]);
+    },
+  );
+
   it.each([76, 78, 79])(
     "ends with dop-burst's own %i and claims no red",
     (code) => {
