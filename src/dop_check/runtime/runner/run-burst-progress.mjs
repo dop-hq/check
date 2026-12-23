@@ -50,7 +50,7 @@ const log = flag("--log");
 const expected = flag("--expect")?.split(",") ?? [];
 const asked = JSON.parse(flag("--grant") ?? "null");
 const granted = asked
-  ? grantWorkers(process.env, asked, { counted: expected })
+  ? grantWorkers(process.env, asked, { adapter: null, counted: expected })
   : null;
 if (granted?.line) {
   process.stderr.write(granted.line);

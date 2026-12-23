@@ -14,7 +14,7 @@ import {
   ADAPTERS,
   adapterOf,
   frameworkOf,
-  takesWorkers,
+  sizedBy,
   type Framework,
   type Outcome,
 } from "../../src/dop_check/runtime/runner/adapters.mjs";
@@ -70,7 +70,7 @@ describe("a framework the package does not know", () => {
       unit: "tests",
       lane: "acme",
       mixes: false,
-      takesWorkers: true,
+      workers: { env: "ACME_LAPS", perWorkerBytes: 1, handed: true },
       records: false,
       counter({ clock, mark }) {
         let done = 0;
@@ -128,7 +128,11 @@ describe("a framework the package does not know", () => {
 
   it("is found by its name and says whether it takes the run's workers", () => {
     expect(frameworkOf("acme")).toBe(framework);
-    expect(takesWorkers(["acme-tests"])).toBe(true);
+    const names = (...run: Parameters<typeof sizedBy>) =>
+      sizedBy(...run).map(({ name }) => name);
+    expect(names("acme")).toEqual(["acme"]);
+    expect(names(null, ["acme-tests"])).toEqual(["acme"]);
+    expect(names(null, ["other"])).toEqual([]);
     expect(() => adapterOf("nobody")).toThrow("acme");
   });
 

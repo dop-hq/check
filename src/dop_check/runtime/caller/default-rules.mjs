@@ -4,12 +4,14 @@ import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import process from "node:process";
 import { USAGE_EXIT } from "./ask-rules.mjs";
 import { selectRelated } from "./select-related.mjs";
+import { literally, piecesOf } from "../runner/playwright-args.mjs";
 import { FORMAT_VERSION, readFormat } from "../runner/run-format.mjs";
 
 /**
- * The rules of a project that names none, for Vitest, as a command like any project's own:
+ * The rules of a project that names none, for Vitest and Playwright, as a command like any project's
+ * own:
  *
- *     node default-rules.mjs <project folder> <checkout root> plan <test|related> [args]
+ *     node default-rules.mjs <project folder> <checkout root> plan <test|related|e2e> [args]
  *     node default-rules.mjs <project folder> <checkout root> settle
  *
  * No kind of theirs permits anything, so a run gets no stamp.
@@ -22,6 +24,9 @@ const BUDGET_MS = 30 * 60_000;
 
 /** Flags that would keep Vitest from ending. */
 const ENDLESS = /^(?:--watch|-w|--ui|--standalone)(?:=(?!false$)|$)/;
+
+/** Flags that have Playwright wait for a person. */
+const WAITS = /^--(?:ui(?:-host|-port)?|debug)(?:=|$)/;
 
 /** What Vitest's test files are called; a config that names others is not read. */
 const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
@@ -42,16 +47,21 @@ const answer = (exit, said) => ({
   },
 });
 
+/** Where the frameworks keep the script that starts them. */
+const VITEST = "vitest/vitest.mjs";
+const PLAYWRIGHT = "@playwright/test/cli.js";
+
 /**
- * Vitest's own script, where Node would find it from the project.
+ * A framework's own script, where Node would find it from the project.
  *
- * @param {string} folder - The project's folder
- * @param {string} root - The checkout's root, above which nothing travels to a target
+ * @param {string} name - The script below `node_modules`
+ * @param {{ folder: string, root: string }} places - The project's folder, and the checkout's root,
+ *   above which nothing travels to a target
  * @returns {string | null} The script relative to the root, null when it is not installed there
  */
-function vitestScript(folder, root) {
+function scriptOf(name, { folder, root }) {
   for (let at = folder; ; at = dirname(at)) {
-    const script = join(at, "node_modules", "vitest", "vitest.mjs");
+    const script = join(at, "node_modules", name);
     if (existsSync(script)) return relative(root, script);
     if (at === root || dirname(at) === at) return null;
   }
@@ -135,6 +145,118 @@ function asFilter(word, { cwd, folder }) {
 }
 
 /**
+ * A plan of these rules: what every kind of theirs shares.
+ *
+ * @param {Pick<import("../runner/run-format.mjs").RunPlan, "kind" | "call" | "argv" | "adapter" | "files" | "size" | "parts">} own -
+ *   What this one says
+ * @param {{ folder: string, root: string }} places - The project's folder and the checkout's root
+ * @returns {Plan} The plan
+ */
+const planOf = (own, { folder, root }) => ({
+  version: FORMAT_VERSION,
+  label: own.kind,
+  task: null,
+  cwd: folder,
+  project: relative(root, folder),
+  sentArgv: own.argv,
+  configured: false,
+  wrap: { here: true, there: true },
+  routeCount: own.size.count,
+  shortCall: own.size.count !== null,
+  budgetMs: BUDGET_MS,
+  commit: null,
+  fresh: false,
+  takesParts: false,
+  partsMayStay: false,
+  lanes: {},
+  notices: [],
+  ...own,
+});
+
+/**
+ * The arguments of an e2e call as Playwright reads them in the project's folder. It takes each word
+ * that names tests as a regular expression over their absolute path, which is another on a target: a
+ * file or folder there is becomes the pattern of its path in the checkout, any other word stays.
+ *
+ * @param {string[]} given - The arguments
+ * @param {{ cwd: string, folder: string, root: string }} places - The caller's folder, the project's and
+ *   the checkout's root
+ * @returns {{ args: string[], files: string[] | null }} The arguments, and the files the call names,
+ *   null when it selects otherwise
+ */
+function readE2eArgs(given, { cwd, folder, root }) {
+  /** @type {string[]} */
+  const files = [];
+  let named = true;
+  const args = piecesOf(given).flatMap(({ flag, words }) => {
+    if (flag !== null) return words;
+    const [word = ""] = words;
+    const [, path = word, line = ""] =
+      /^(.*?)(:\d+(?::\d+)?)$/.exec(word) ?? [];
+    const full = resolve(cwd, path);
+    if (!existsSync(full)) {
+      named = false;
+      return words;
+    }
+    const pattern = literally(`/${relative(root, full).split(sep).join("/")}`);
+    if (!statSync(full).isFile()) {
+      named = false;
+      return [`${pattern}/.`];
+    }
+    files.push(relative(folder, full).split(sep).join("/"));
+    return [`${pattern}$${line}`];
+  });
+  return {
+    args,
+    files: named && files.length > 0 ? [...new Set(files)] : null,
+  };
+}
+
+/**
+ * Plan an e2e call.
+ *
+ * @param {string[]} given - Its arguments
+ * @param {{ folder: string, root: string, cwd: string }} places - The project's folder, the checkout's
+ *   root and the caller's folder
+ * @returns {Plan} The plan
+ */
+function planE2e(given, places) {
+  const waits = given.find((arg) => WAITS.test(arg));
+  if (waits)
+    return answer(
+      USAGE_EXIT,
+      `${waits} waits for a person, and a run holds workers`,
+    );
+  const script = scriptOf(PLAYWRIGHT, places);
+  if (script === null)
+    return answer(
+      USAGE_EXIT,
+      `Playwright is not installed in ${places.folder}, and the project names no rules in dop-check.json`,
+    );
+  const { args, files } = readE2eArgs(given, places);
+  return planOf(
+    {
+      kind: "e2e",
+      call: ["dop check e2e", ...given].join(" "),
+      argv: [script, "test", ...args],
+      adapter: "playwright",
+      files,
+      size: {
+        count: files?.length ?? null,
+        wide: false,
+        below: "e2e",
+        small: "e2e:small",
+        large: "e2e:large",
+      },
+      parts: [
+        { name: "e2e", adapter: "playwright", lane: "e2e", certain: true },
+      ],
+    },
+    places,
+  );
+}
+
+/**
  * Plan a call.
  *
  * @param {string[]} call - The kind and its arguments
@@ -143,15 +265,16 @@ function asFilter(word, { cwd, folder }) {
  * @returns {Plan} The plan
  */
 export function planCall([kind = "", ...given], { folder, root, cwd }) {
+  if (kind === "e2e") return planE2e(given, { folder, root, cwd });
   if (kind !== "test" && kind !== "related")
     return answer(
       USAGE_EXIT,
-      `no kind «${kind}»; without rules of its own a project has test and related`,
+      `no kind «${kind}»; without rules of its own a project has test, related and e2e`,
     );
   const endless = given.find((arg) => ENDLESS.test(arg));
   if (endless)
     return answer(USAGE_EXIT, `${endless} never ends, and a run holds workers`);
-  const script = vitestScript(folder, root);
+  const script = scriptOf(VITEST, { folder, root });
   if (script === null)
     return answer(
       USAGE_EXIT,
@@ -198,38 +321,26 @@ export function planCall([kind = "", ...given], { folder, root, cwd }) {
   const count = named?.length ?? null;
   const argv = [script, ...vitest];
   if (notice) process.stderr.write(`${notice}\n`);
-  return {
-    version: FORMAT_VERSION,
-    kind,
-    label: kind,
-    call: ["dop check", kind, ...given].join(" "),
-    task: null,
-    cwd: folder,
-    project: relative(root, folder),
-    argv,
-    sentArgv: argv,
-    adapter: "vitest",
-    configured: false,
-    wrap: { here: true, there: true },
-    files: named?.every((file) => TEST_FILE.test(file)) ? named : null,
-    routeCount: count,
-    size: {
-      count,
-      wide: false,
-      below: "default",
-      small: `${kind}:small`,
-      large: `${kind}:large`,
+  return planOf(
+    {
+      kind,
+      call: ["dop check", kind, ...given].join(" "),
+      argv,
+      adapter: "vitest",
+      files: named?.every((file) => TEST_FILE.test(file)) ? named : null,
+      size: {
+        count,
+        wide: false,
+        below: "default",
+        small: `${kind}:small`,
+        large: `${kind}:large`,
+      },
+      parts: [
+        { name: "tests", adapter: "vitest", lane: "tests", certain: true },
+      ],
     },
-    shortCall: count !== null,
-    budgetMs: BUDGET_MS,
-    commit: null,
-    fresh: false,
-    takesParts: false,
-    partsMayStay: false,
-    parts: [{ name: "tests", adapter: "vitest", lane: "tests", certain: true }],
-    lanes: {},
-    notices: [],
-  };
+    { folder, root },
+  );
 }
 
 /**

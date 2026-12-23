@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { readJsonObject } from "./json-file.mjs";
 import { reporterCounter } from "./reporter-counter.mjs";
 import { vitestRecord } from "./vitest-record.mjs";
-import { WORKERS_ENV } from "./vitest-workers.mjs";
+import { VITEST_WORKERS, WORKERS_ENV } from "./vitest-workers.mjs";
 
 /** The variable that names the file `vitest-outcome-reporter.mjs` writes. */
 const OUTCOME_ENV = "DOP_CHECK_VITEST_OUTCOME";
@@ -183,7 +183,7 @@ export const vitestAdapter = {
   lane: "tests",
   counter: reporterCounter,
   mixes: true,
-  takesWorkers: true,
+  workers: VITEST_WORKERS,
   records: false,
   tests: (report) =>
     typeof report["numTotalTests"] === "number"

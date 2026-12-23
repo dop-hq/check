@@ -192,7 +192,7 @@ function readFacts(folder, log) {
     passed: counts?.passed ?? null,
     total: counts?.total ?? null,
     artefacts: new Map(
-      readers.flatMap((r) => [...(r.artefacts?.(results) ?? [])]),
+      readers.flatMap((r) => [...(r.artefacts?.(results, folder) ?? [])]),
     ),
     reds: readers.flatMap((r) => r.reds?.(results, meta?.worktree) ?? []),
     ...(meta?.place ? { place: meta.place } : {}),
@@ -230,6 +230,48 @@ function sameRed(a, b) {
   const [fileA = "", ...nameA] = a.where.replaceAll(" > ", " › ").split(" › ");
   const [fileB = "", ...nameB] = b.where.replaceAll(" > ", " › ").split(" › ");
   return nameA.join(" › ") === nameB.join(" › ") && sameFile(fileA, fileB);
+}
+
+/**
+ * Whether a red of a log is a test another source names.
+ *
+ * @param {Red} red - The red
+ * @param {string} file - The test's file
+ * @param {string} name - Its groups and title; without the project the red ran in it means any
+ * @returns {boolean} True when it is
+ */
+function isTest(red, file, name) {
+  const [ownFile = "", ...rest] = red.where.split(" › ");
+  const project = red.project ? ` [${red.project}]` : "";
+  const plain = (/** @type {string} */ text) => {
+    const said = text.replaceAll(" > ", " › ");
+    return project && said.endsWith(project)
+      ? said.slice(0, -project.length)
+      : said;
+  };
+  const own = plain(rest.join(" › "));
+  const other = plain(name);
+  return (
+    sameFile(ownFile, file) &&
+    (own === other || (Boolean(red.steps) && own.startsWith(`${other} › `)))
+  );
+}
+
+/**
+ * What a run left of a red.
+ *
+ * @param {Facts["artefacts"]} artefacts - What it left, by test
+ * @param {Red} red - The red
+ * @returns {import("./digest-readers.mjs").Artefact | undefined} Its state and files, undefined for none
+ */
+function artefactOf(artefacts, red) {
+  return (
+    artefacts.get(red.where) ??
+    [...artefacts].find(([where]) => {
+      const [file = "", ...name] = where.split(" › ");
+      return isTest(red, file, name.join(" › "));
+    })?.[1]
+  );
 }
 
 /**
@@ -279,12 +321,12 @@ function flakyIds(log) {
  * @returns {boolean} True when the red passed on its isolated retry
  */
 function isFlaky(red, flaky) {
-  const [file = "", ...parts] = red.where.split(" › ");
-  const name = parts.join(" > ");
   return flaky.some((id) => {
-    const [f = "", ...rest] = id.split("::");
-    const n = rest.join("::");
-    return sameFile(file, f) && (n === "*" || n === name);
+    const [file = "", ...rest] = id.split("::");
+    const name = rest.join("::");
+    return name === "*"
+      ? sameFile(red.where.split(" › ")[0] ?? "", file)
+      : isTest(red, file, name);
   });
 }
 
@@ -352,7 +394,7 @@ export function digestText({
   for (const group of shown) {
     const [head, ...rest] = group.tests;
     if (!head) continue;
-    const art = facts.artefacts.get(head.where);
+    const art = artefactOf(facts.artefacts, head);
     out.push(
       `- ${group.kind} · ${head.where} — ${group.first}${head.at ? ` (${head.at})` : ""}${art ? ` · ${art.state} · ${art.paths.join(" ")}` : ""}`,
     );

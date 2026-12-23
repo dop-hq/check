@@ -3,20 +3,22 @@
 `dop check` runs a project's tests through [`dop burst`](https://github.com/dop-hq/burst) and tells you what is red.
 
 - **A digest in place of the log.** The reds, grouped by their first error line, with the diff of an assertion.
-- **An isolated retry.** A red file runs once more, alone; when it is green then, the run passes and the test is listed as flaky.
-- **Progress.** `dop burst --status` shows the files, the reds and the time that is left.
-- **A run folder.** The log, the framework's report, the machine's load and a `run.json`.
+- **An isolated retry.** A red Vitest file or Playwright test runs once more, alone; when it is green then, the run passes and the test is listed as flaky.
+- **Progress.** `dop burst --status` shows the files or tests, the reds and the time that is left.
+- **A run folder.** The log, the framework's report and artefacts, the machine's load and a `run.json`.
 - **Here or on a target.** `dop-burst`'s policy decides, and the result is the same.
 
 ## Use
 
-In a project with Vitest, without any configuration:
+In a project with Vitest or Playwright, without any configuration:
 
 ```sh
 dop check test                      # the whole suite
 dop check test src/draw.test.ts     # one file
 dop check related                   # the tests that reach what changed since the default branch
 dop check related src/draw.ts       # the tests that reach one file
+dop check e2e                       # the Playwright tests
+dop check e2e e2e/draw.spec.ts:12   # one test
 dop check test --log                # the output as it comes, without a digest
 ```
 
@@ -42,6 +44,8 @@ reds: 1 in 1 groups
 Python 3.12, Node.js, `dop-burst` and a git checkout.
 Installed beside [`dop-flow`](https://github.com/dop-hq/flow), the command is `dop check`; `dop-check` is the same command.
 A target gets the checkout without its installed packages, so its `prepare_cmd` in `dop-burst`'s policy installs them, for example with `npm ci`.
+The browsers of a Playwright project belong in the target's image or in the same command: `npx playwright install`.
+`dop check e2e` builds nothing and starts no server; the `webServer` of the Playwright config does.
 
 ## A project's own kinds
 

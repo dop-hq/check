@@ -2,7 +2,7 @@
 
 A project's rules say what a kind of run is and what its end means.
 They are a command of the checkout, so every worktree has its own.
-A project that names none gets the package's rules for Vitest: `test` and `related`.
+A project that names none gets the package's rules: `test` and `related` for Vitest, `e2e` for Playwright.
 
 ## Naming them
 
@@ -55,8 +55,8 @@ A field that is renamed or removed, or that changes its meaning, raises it.
 | `project` | The folder it starts in on a target, relative to the checkout's root; empty for the root. |
 | `argv` | The body: a script relative to the root, and its arguments. |
 | `sentArgv` | The body a target runs, or `null` when none may run it. |
-| `adapter` | `vitest` when the script is Vitest itself; `null` for a script of the project's own, which counts and retries by itself. |
-| `configured` | The framework's config reads [the environment](#environment) itself, so no reporter and no worker count is added to its command. |
+| `adapter` | `vitest` or `playwright` when the script is that framework's own; `null` for a script of the project's own, which counts and retries by itself. |
+| `configured` | The framework's config reads [the environment](#environment) itself, so no reporter, no output folder and no worker count is added to its command. |
 | `wrap` | `here` and `there`: whether the body is wrapped to leave a `run.json`. |
 | `files` | The files it runs, or `null` when it does not name them. |
 | `routeCount` | The number of files its route is weighed by, or `null`. |
@@ -114,6 +114,8 @@ Every other `DOP_CHECK_*` variable is internal.
 | `DOP_CHECK_PROGRESS_FILE` | The file the counting reporter writes; it is unset when nobody counts. |
 | `DOP_CHECK_VITEST_OUTCOME` | The file the outcome reporter writes for the isolated retry. |
 | `DOP_CHECK_VITEST_MAX_WORKERS` | The number of workers the run was granted. |
+| `DOP_CHECK_PLAYWRIGHT_OUTCOME` | The file of Playwright's JSON report, which the isolated retry reads; `PLAYWRIGHT_JSON_OUTPUT_FILE` names the same one. |
+| `DOP_CHECK_PLAYWRIGHT_WORKERS` | The number of workers a run of Playwright itself was granted. |
 | `DOP_CHECK_NO_STAMP` | `1` on a target, whose body must write no stamp. |
 | `DOP_CHECK_CHROME` | The path of the browser installed on a target, for a Playwright config. |
 
@@ -124,7 +126,7 @@ A person or a machine sets these:
 | `DOP_CHECK_RUNS_DIR` | Where run folders lie; by default `~/dop-check-runs`. |
 | `DOP_CHECK_FLAKY_LEDGER` | The list of tests that were green only alone; by default a file beside the run folders. |
 | `DOP_CHECK_DIRECT` | `1` starts the body without `dop-burst`, as `CI` does; `0` keeps `dop-burst` on CI. |
-| `DOP_CHECK_NO_RETRY` | `1` gives a red file no isolated retry, as `CI` does; `0` gives it one on CI. |
-| `DOP_CHECK_DEDICATED_RUNNER` | `1` on a machine that runs this one run alone: Vitest gets a worker for each cpu. |
+| `DOP_CHECK_NO_RETRY` | `1` gives a red file or test no isolated retry, as `CI` does; `0` gives it one on CI. |
+| `DOP_CHECK_DEDICATED_RUNNER` | `1` on a machine that runs this one run alone: the framework gets a worker for each cpu, as far as the memory carries them. |
 
 `DOP_BURST=0` keeps a run on this machine, as everywhere in `dop-burst`.

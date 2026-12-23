@@ -228,7 +228,7 @@ describe("the progress of a run through dop-burst", () => {
       expect(red.status).toBe(3);
       expect(red.stdout).toBe("half\n");
       const green = run(
-        "console.log('Running 2 tests using 1 worker'); console.log('  ✓  1 [chromium] a')",
+        "console.log('Running 2 tests using 1 worker'); console.log('  ✓  1 [chromium] › a.spec.ts:1:1 › a (5ms)')",
       );
       expect(green.status).toBe(0);
       const printed = green.stdout.trimEnd().split("\n").at(-1) ?? "";

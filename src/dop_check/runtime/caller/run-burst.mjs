@@ -12,7 +12,7 @@ import { basename, join, relative, sep } from "node:path";
 import process from "node:process";
 import { bodyArgs, bodySpec } from "./body-command.mjs";
 import { snapshot } from "./checkout-state.mjs";
-import { adapterOf } from "../runner/adapters.mjs";
+import { ADAPTERS, adapterOf } from "../runner/adapters.mjs";
 import { LANES_ENV } from "../runner/file-feed.mjs";
 import { findMachinePath, machinePlaces } from "./find-machine-path.mjs";
 import {
@@ -92,14 +92,15 @@ function readBurstPolicy(root, env) {
   }
 }
 
-// The runner's image holds Playwright's Chromium and no system Chrome.
-const FIND_RUNNER_CHROME = `c=$(ls -d "\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1); [ -z "$c" ] || export DOP_CHECK_CHROME="$c"`;
+/** What readies a target for the frameworks. @returns {string[]} One shell command each */
+const preparations = () =>
+  Object.values(ADAPTERS).flatMap(({ prepare }) => prepare ?? []);
 
 /**
  * The command of a run dop-burst may push to a target while it waits: it sends this argv as it is,
  * so each of this machine's two paths has a fallback the target has, in its workspace root.
- * Where the script is missing this is the target, which unpacks its own ({@link shipRunner}) and
- * also needs its Chromium named.
+ * Where the script is missing this is the target, which unpacks its own ({@link shipRunner}) and is
+ * readied for the frameworks.
  *
  * @param {string} node - This machine's Node
  * @param {string} script - This machine's `run-burst-body.mjs`
@@ -107,7 +108,7 @@ const FIND_RUNNER_CHROME = `c=$(ls -d "\${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache
  */
 export function pushableBodyScript(node, script) {
   const { dir, unpack } = shipRunner();
-  return `n=${shellQuote(node)}; [ -x "$n" ] || n=node; s=${shellQuote(script)}; [ -f "$s" ] || { ${unpack}; s=${dir}/run-burst-body.mjs; ${FIND_RUNNER_CHROME}; }; exec "$n" "$s"`;
+  return `n=${shellQuote(node)}; [ -x "$n" ] || n=node; s=${shellQuote(script)}; [ -f "$s" ] || { ${unpack}; s=${dir}/run-burst-body.mjs; ${preparations().join("; ")}; }; exec "$n" "$s"`;
 }
 
 /** The variable a run's script travels in, so `dop-burst` shows one short line for the run. */
@@ -175,18 +176,27 @@ function remoteBody(
  * The script a target runs: it notes the tree it tests, then runs the body with its progress and,
  * where the body leaves no record of its own, in the wrapper that does.
  *
- * @param {{ kind: string, project: string, body: string[], wrap: boolean, lanes: Record<string, string>,
+ * @param {{ kind: string, project: string, adapter: string | null, body: string[], wrap: boolean, lanes: Record<string, string>,
  *   past: import("../runner/burst-progress.mjs").Yardstick | null, expect: string[] }} call - The run's kind,
  *   the folder it starts in, its command, whether it is wrapped, the lanes of its projects, the run it is measured against and
  *   the progress parts it is sure to count
  * @returns {string} The packed script
  */
-function remoteBurstCmd({ kind, project, body, wrap, lanes, past, expect }) {
+function remoteBurstCmd({
+  kind,
+  project,
+  adapter,
+  body,
+  wrap,
+  lanes,
+  past,
+  expect,
+}) {
   const { dir, unpack } = shipRunner();
   const quoted = body.map(shellQuote).join(" ");
   const outDir = '"$DOP_BURST_ARTIFACTS"';
   const bodyCmd = wrap
-    ? `node ${dir}/run-with-meta.mjs --dir ${outDir} --kind ${kind} -- ${quoted}`
+    ? `node ${dir}/run-with-meta.mjs --dir ${outDir} --kind ${kind}${adapter ? ` --adapter ${adapter}` : ""} -- ${quoted}`
     : quoted;
   const script = [
     `mkdir -p ${outDir}`,
@@ -194,7 +204,7 @@ function remoteBurstCmd({ kind, project, body, wrap, lanes, past, expect }) {
     `{ GIT_INDEX_FILE=${outDir}/.tree-idx git add -A -- . ':!.rwx' && GIT_INDEX_FILE=${outDir}/.tree-idx git write-tree > ${outDir}/${TREE_FILE}; } || true`,
     `rm -f ${outDir}/.tree-idx`,
     unpack,
-    FIND_RUNNER_CHROME,
+    ...preparations(),
     ...(project
       ? [`cd ${shellQuote(project)} || exit ${String(REMOTE_FAILED_EXIT)}`]
       : []),
@@ -463,11 +473,12 @@ async function runThere(call) {
   const command = (
     /** @type {string} */ kind,
     /** @type {string[]} */ ran,
-    /** @type {{ wrap: boolean, past: ReturnType<typeof past>, parts: PlanPart[] }} */ run,
+    /** @type {{ adapter: string | null, wrap: boolean, past: ReturnType<typeof past>, parts: PlanPart[] }} */ run,
   ) =>
     remoteBurstCmd({
       kind,
       project: plan.project,
+      adapter: run.adapter,
       body: ran,
       wrap: run.wrap,
       lanes: plan.lanes,
@@ -476,6 +487,7 @@ async function runThere(call) {
     });
   const start = asCommand(
     command(plan.kind, body ?? ["true"], {
+      adapter: plan.adapter,
       wrap: plan.wrap.there,
       past: mainPast,
       parts: counted,
@@ -495,7 +507,7 @@ async function runThere(call) {
     ...envArgs(main),
     ...tasks.flatMap(({ part, label, body: own }) => [
       "--extra-task",
-      `${part.name}:${String(part.task?.cpus)}:bash -c ${shellQuote(command(part.name, own, { wrap: !adapterOf(part.adapter).records, past: past(label, [part]), parts: [part] }))}`,
+      `${part.name}:${String(part.task?.cpus)}:bash -c ${shellQuote(command(part.name, own, { adapter: null, wrap: !adapterOf(part.adapter).records, past: past(label, [part]), parts: [part] }))}`,
     ]),
     "--",
     ...start.command,

@@ -86,6 +86,5 @@ export const turboAdapter = {
   lane: "checks",
   counter: turboCounter,
   mixes: false,
-  takesWorkers: false,
   records: false,
 };

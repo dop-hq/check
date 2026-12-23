@@ -15,6 +15,8 @@ kinds of a project that names no rules of its own:
   test [<file>…] [vitest args]      the named test files, else the whole suite
   related [<file>…] [vitest args]   the tests that reach the changes since the default branch,
                                     or the named files
+  e2e [<file>[:<line>]…] [playwright args]
+                                    the named Playwright tests, else all
 A project with rules (dop-check.json) names its own kinds.
 
 flags of every kind:

@@ -1,8 +1,8 @@
 import { availableParallelism, freemem, homedir } from "node:os";
 import { join } from "node:path";
-import { takesWorkers } from "./adapters.mjs";
+import { sizedBy } from "./adapters.mjs";
 import { readJsonObject } from "./json-file.mjs";
-import { GRANT_ENV, WORKERS_ENV, vitestWorkers } from "./vitest-workers.mjs";
+import { GRANT_ENV, workerCount } from "./worker-count.mjs";
 
 /** The variable `dop-burst` names the run a command was started by in. */
 export const BURST_RUN_ENV = "DOP_BURST_RUN_ID";
@@ -43,22 +43,27 @@ function heldWorkers(env, need) {
  * @param {{ need: number, key: string, budget: number, fallback?: string }} asked - The workers it
  *   asked for, the policy key that named them, the machine's budget and why the policy's values are
  *   the default profile's
- * @param {{ counted: readonly string[] }} options - What it counts, which says whether it sizes a framework
- * @returns {{ env: Record<string, string>, line: string }} The variables, and the line that says its
- *   worker count, empty where nothing takes one
+ * @param {{ adapter: string | null, counted: readonly string[] }} options - The framework it starts, null
+ *   for a script of the project's own, and what that counts: they say which framework it sizes
+ * @returns {{ env: Record<string, string>, line: string }} The variables, and a line for each worker
+ *   count, empty where nothing takes one
  */
-export function grantWorkers(env, { need, ...asked }, { counted }) {
+export function grantWorkers(env, { need, ...asked }, { adapter, counted }) {
   const units = heldWorkers(env, need);
-  const grant = { [GRANT_ENV]: String(units) };
-  if (!takesWorkers(counted)) return { env: grant, line: "" };
-  const workers = vitestWorkers({
-    env: { [WORKERS_ENV]: env[WORKERS_ENV] },
-    grant: { ...asked, units },
-    cpus: availableParallelism(),
-    freeBytes: freemem(),
-  });
+  const sized = sizedBy(adapter, counted).map(({ name, workers }) => ({
+    variable: workers.env,
+    ...workerCount(name, workers, {
+      env: { [workers.env]: env[workers.env] },
+      grant: { ...asked, units },
+      cpus: availableParallelism(),
+      freeBytes: freemem(),
+    }),
+  }));
   return {
-    env: { ...grant, [WORKERS_ENV]: workers.count },
-    line: `${workers.line}\n`,
+    env: {
+      [GRANT_ENV]: String(units),
+      ...Object.fromEntries(sized.map((s) => [s.variable, s.count])),
+    },
+    line: sized.map((s) => `${s.line}\n`).join(""),
   };
 }

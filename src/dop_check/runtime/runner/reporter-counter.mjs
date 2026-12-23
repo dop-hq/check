@@ -42,6 +42,16 @@ function readCounts(file) {
 }
 
 /**
+ * How far the isolated retry of a run is (`retry.mjs`).
+ *
+ * @param {string | null} file - The run's progress file
+ * @returns {ReporterCounts | null} The units that ran again, null when none does
+ */
+export function retryCounts(file) {
+  return file ? readCounts(retryProgressFile(file)) : null;
+}
+
+/**
  * Counts the files of a run from its progress file, read each time the part is asked for. The
  * isolated retry counts into a file of its own, so the run's count stays.
  *
@@ -56,7 +66,7 @@ export function reporterCounter({ file, mark }) {
       // A file that cannot be read for a moment is no run that has not started.
       last = (file ? readCounts(file) : null) ?? last;
       if (!last) return null;
-      const retry = file ? readCounts(retryProgressFile(file)) : null;
+      const retry = retryCounts(file);
       mark(`${String(last.done)}/${String(retry?.done ?? "")}`);
       return {
         done: last.done,

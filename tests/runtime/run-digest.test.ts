@@ -18,7 +18,7 @@ import {
   pruneTestRuns,
   TEST_RUN_MAX_AGE_MS,
 } from "../../src/dop_check/runtime/caller/run-digest.mjs";
-import { DETAIL_LINES } from "../../src/dop_check/runtime/caller/vitest-reader.mjs";
+import { DETAIL_LINES } from "../../src/dop_check/runtime/caller/diff-lines.mjs";
 
 const VITEST_LOG = [
   "stdout | noise",
@@ -88,10 +88,10 @@ describe("the digest of a run", () => {
   it("reads a Playwright red as a locator failure with its limit", () => {
     const red = onlyRed(PLAYWRIGHT_LOG);
     expect(red.where).toBe(
-      "rail.spec.ts › rail › a pinned tab keeps its place",
+      "e2e/rail.spec.ts › rail › a pinned tab keeps its place [chromium]",
     );
     expect(red.kind).toBe("locator");
-    expect(red.at).toBe("rail.spec.ts:720");
+    expect(red.at).toBe("e2e/rail.spec.ts:720");
   });
 });
 
@@ -241,6 +241,75 @@ describe("the reds a digest names", () => {
     );
     expect(out).toContain("reds: 1 in 1 groups\n");
     expect(out).toContain("- assertion · apps/web/pen.test.tsx › ");
+  });
+
+  it("lists a test flaky in one project as red in the other", () => {
+    const head = (project: string) =>
+      `  1) [${project}] › e2e/rail.spec.ts:45:3 › keeps its place ──\n    Error: x\n`;
+    const flaky = (id: string) =>
+      `${head("one")}${head("two")}FLAKY (passed on an isolated retry):\n  - ${id}\n`;
+    const one = handback(flaky("e2e/rail.spec.ts::keeps its place [one]"), 1);
+    expect(one).toContain("reds: 1 in 1 groups\n");
+    expect(one).toContain("keeps its place [two]");
+    // a list that names no project means the test in any
+    expect(handback(flaky("rail.spec.ts::keeps its place"), 0)).toContain(
+      "reds: none",
+    );
+  });
+
+  it("names a red's files where they came home, not where the target had them", () => {
+    const folder = mkdtempSync(join(tmpdir(), "run-digest-"));
+    try {
+      const there = "/there/out/keeps-its-place/error-context.md";
+      const here = join(
+        folder,
+        "test-results/keeps-its-place/error-context.md",
+      );
+      mkdirSync(join(here, ".."), { recursive: true });
+      writeFileSync(here, '# Page snapshot\n- button "Save" [active]\n');
+      const report = {
+        config: {
+          configFile: "/there/app/playwright.config.ts",
+          rootDir: "/there/app/e2e",
+          projects: [{ outputDir: "/there/out" }],
+        },
+        suites: [
+          {
+            title: "rail.spec.ts",
+            specs: [
+              {
+                title: "keeps its place",
+                file: "rail.spec.ts",
+                tests: [
+                  {
+                    projectName: "one",
+                    status: "unexpected",
+                    results: [
+                      { attachments: [{ path: there }, { path: "/there/x" }] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      };
+      writeFileSync(join(folder, "results.json"), JSON.stringify(report));
+      const out = digestText({
+        command: "dop check e2e",
+        folder,
+        sha: "abc",
+        code: 1,
+        wallMs: 1000,
+        waitedMs: 0,
+        log: "  1) [one] › e2e/rail.spec.ts:45:3 › keeps its place › a step ──\n    Error: x\n",
+      });
+      expect(out).toContain(
+        `(e2e/rail.spec.ts:45) · focus on button "Save" · ${here} /there/x\n`,
+      );
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   });
 
   it("reads the name of a flaky test listed with the task that carries it", () => {

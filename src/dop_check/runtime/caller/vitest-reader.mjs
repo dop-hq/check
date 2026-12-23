@@ -1,11 +1,9 @@
+import { cutDiff } from "./diff-lines.mjs";
 import { kindOf } from "./error-kind.mjs";
 
 /** What the digest reads of Vitest: its `FAIL` blocks, its summary and its JSON report. */
 
 /** @typedef {import("./digest-readers.mjs").Red} Red */
-
-/** Most lines of an assertion's diff the handback prints under its red. */
-export const DETAIL_LINES = 12;
 
 /**
  * A Vitest failure line. The project badge before the file stands between pipes, or, in
@@ -19,7 +17,7 @@ const FAIL =
  *
  * @param {string[]} lines - The log
  * @param {number} from - The line after the `FAIL` line
- * @returns {{ detail: string[], detailMore: number }} The first {@link DETAIL_LINES} lines and how many more there are
+ * @returns {{ detail: string[], detailMore: number }} The lines the handback prints and how many more there are
  */
 function diffAfter(lines, from) {
   let at = from;
@@ -35,10 +33,7 @@ function diffAfter(lines, from) {
     if (/^\s*❯|^⎯/.test(line) || FAIL.test(line)) break;
     if (line.trim()) diff.push(line.trimEnd());
   }
-  return {
-    detail: diff.slice(0, DETAIL_LINES),
-    detailMore: Math.max(0, diff.length - DETAIL_LINES),
-  };
+  return cutDiff(diff);
 }
 
 /**

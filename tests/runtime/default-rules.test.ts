@@ -114,7 +114,7 @@ describe("a call the default rules cannot read", () => {
   afterEach(() => project.remove());
 
   it.each([
-    [["e2e"], "no kind «e2e»"],
+    [["lint"], "no kind «lint»"],
     [["test", "--watch"], "--watch never ends"],
     [["related", "src/none.ts"], "src/none.ts is none"],
   ])("ends %j with 64 and runs nothing", (args, said) => {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
   RUNNER_TIMEOUT_ENV,
-  VITEST_PER_WORKER_BYTES,
+  VITEST_WORKERS,
   WORKERS_ENV,
   runnerRecord,
   vitestWorkers,
@@ -17,6 +17,7 @@ const WRAPPER = join(
   "run-with-meta.mjs",
 );
 const GIB = 1024 ** 3;
+const { perWorkerBytes: VITEST_PER_WORKER_BYTES } = VITEST_WORKERS;
 const gb = (bytes: number) => (bytes / GIB).toFixed(1);
 const PER = gb(VITEST_PER_WORKER_BYTES);
 const DEDICATED = { DOP_CHECK_DEDICATED_RUNNER: "1" };
@@ -105,7 +106,7 @@ describe("the run wrapper on a dedicated runner", () => {
   afterEach(() => rmSync(dir, { recursive: true, force: true }));
 
   /** Run the wrapper over a body that prints the count it got. */
-  function wrap(env: NodeJS.ProcessEnv) {
+  function wrap(env: NodeJS.ProcessEnv, flags: string[] = []) {
     const r = spawnSync(
       process.execPath,
       [
@@ -114,6 +115,7 @@ describe("the run wrapper on a dedicated runner", () => {
         dir,
         "--kind",
         "verify",
+        ...flags,
         "--",
         process.execPath,
         "-e",
@@ -143,6 +145,13 @@ describe("the run wrapper on a dedicated runner", () => {
       timeout_min: 34,
       vitest_workers: Number(count),
     });
+  });
+
+  it("sizes the framework it is told of", () => {
+    const { out } = wrap(DEDICATED, ["--adapter", "playwright"]);
+    expect(out).toMatch(/^playwright: \d+ workers? \(/m);
+    expect(out).not.toContain("vitest: ");
+    expect(out).toContain("body got undefined");
   });
 
   it("leaves the count its caller set alone and says nothing more, recording the machine", () => {

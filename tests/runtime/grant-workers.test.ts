@@ -9,15 +9,17 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { BURST_RUN_ENV } from "../../src/dop_check/runtime/runner/grant-workers.mjs";
 import {
-  GRANT_ENV,
-  WORKERS_ENV,
-} from "../../src/dop_check/runtime/runner/vitest-workers.mjs";
+  BURST_RUN_ENV,
+  grantWorkers,
+} from "../../src/dop_check/runtime/runner/grant-workers.mjs";
+import { WORKERS_ENV } from "../../src/dop_check/runtime/runner/vitest-workers.mjs";
+import { GRANT_ENV } from "../../src/dop_check/runtime/runner/worker-count.mjs";
 
 const TOOLS = join(import.meta.dirname, "../../src/dop_check/runtime/runner");
 const PRINT = `console.log("grant", process.env.${GRANT_ENV}, "vitest", process.env.${WORKERS_ENV})`;
 const ASKED = { need: 4, budget: 6 };
+const ASKED_AS = { ...ASKED, key: "e2e:large" };
 
 describe("the workers a run holds", () => {
   let dir: string;
@@ -69,6 +71,23 @@ describe("the workers a run holds", () => {
       "vitest: 2 workers (policy: related:small, 2 of 6; ",
     );
     expect(body("e2e").stdout).toBe("grant 2 vitest undefined\n");
+  });
+
+  it("sizes the framework it starts itself, and no other", () => {
+    hold(3);
+    const sized = (adapter: string) =>
+      grantWorkers(env, ASKED_AS, { adapter, counted: ["vitest", "e2e"] });
+    expect(sized("playwright").env).toEqual({
+      [GRANT_ENV]: "3",
+      DOP_CHECK_PLAYWRIGHT_WORKERS: "3",
+    });
+    expect(sized("playwright").line).toMatch(
+      /^playwright: 3 workers \(policy: e2e:large, 3 of 6; /,
+    );
+    expect(sized("vitest").env).toEqual({
+      [GRANT_ENV]: "3",
+      [WORKERS_ENV]: "3",
+    });
   });
 
   it("gives a run that holds none the grant around it, else the workers it asked for", () => {

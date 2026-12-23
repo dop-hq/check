@@ -3,12 +3,13 @@ import { spawn } from "node:child_process";
 import { mkdirSync } from "node:fs";
 import { availableParallelism, freemem, totalmem } from "node:os";
 import process from "node:process";
-import { DESCRIBED } from "./adapters.mjs";
+import { DESCRIBED, sizedBy } from "./adapters.mjs";
 import { collectEnv } from "./run-env.mjs";
 import { startRunMeta } from "./run-meta.mjs";
 import { countsOf, readNotes, readScope, runResult } from "./run-result.mjs";
 import { dedicatedRunner } from "./machine-switches.mjs";
-import { WORKERS_ENV, runnerRecord, vitestWorkers } from "./vitest-workers.mjs";
+import { runnerRecord } from "./vitest-workers.mjs";
+import { workerCount } from "./worker-count.mjs";
 
 /**
  * Run any command inside a run folder and leave `run.json` and `load.tsv`
@@ -23,7 +24,7 @@ import { WORKERS_ENV, runnerRecord, vitestWorkers } from "./vitest-workers.mjs";
  * The command inherits stdio and gets `DOP_CHECK_RUN_DIR=<run folder>`, where
  * the tests write their JSON report as `results.json`.
  * On a dedicated runner with no worker count set, it
- * decides the Vitest count, says it once and hands it on; `run.json` records
+ * decides the framework's count, says it once and hands it on; `run.json` records
  * the machine as `runner`.
  * The wrapper exits with the command's own code (130 on Ctrl-C/kill) and
  * never turns a green command red. A wait inside the command is not seen, so `phases_ms` stays null for everything but `tests`.
@@ -49,15 +50,18 @@ mkdirSync(runDir, { recursive: true });
 const kind = flag("--kind") ?? "verify";
 /** @type {NodeJS.ProcessEnv} */
 const childEnv = { ...process.env, DOP_CHECK_RUN_DIR: runDir };
-if (kind !== "checks" && dedicatedRunner() && !process.env[WORKERS_ENV]) {
-  const workers = vitestWorkers({
-    env: process.env,
-    cpus: availableParallelism(),
-    freeBytes: freemem(),
-  });
-  childEnv[WORKERS_ENV] = workers.count;
-  process.stdout.write(`${workers.line}\n`);
-}
+const sized = sizedBy(flag("--adapter"));
+if (kind !== "checks" && dedicatedRunner())
+  for (const { name, workers } of sized) {
+    if (process.env[workers.env]) continue;
+    const { count, line } = workerCount(name, workers, {
+      env: process.env,
+      cpus: availableParallelism(),
+      freeBytes: freemem(),
+    });
+    childEnv[workers.env] = count;
+    process.stdout.write(`${line}\n`);
+  }
 
 let aborted = false;
 
@@ -72,7 +76,8 @@ startRunMeta({
   command: command.join(" "),
   filter: null,
   specs: [],
-  workers: childEnv[WORKERS_ENV] || null,
+  workers:
+    sized.map(({ workers }) => childEnv[workers.env]).find(Boolean) ?? null,
   cwd: process.cwd(),
   unmeasured: ["lock_wait", "setup", "webserver_start", "teardown"],
   finalize: (code) => {

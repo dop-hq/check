@@ -23,13 +23,15 @@ import { vitestAdapter } from "./vitest-adapter.mjs";
  * A test of an ended run.
  *
  * @typedef {object} OutcomeTest
- * @property {string} id - `<file>::<name>`, `<file>::*` for a red file that names no red test
+ * @property {string} id - `<file>::<name>`, `<file>::*` for a red file that names no red test; ` [<project>]`
+ *   behind it where a framework runs one test once for each project
  * @property {string} file - Its file, as the framework's report names it
  * @property {string} lane - What a line of the flaky ledger calls its kind
- * @property {"passed" | "failed" | "skipped"} status - How it ended
+ * @property {"passed" | "failed" | "skipped" | "unreached"} status - How it ended; `unreached` for one that
+ *   was to run and did not, because another failed before it
  * @property {string} unit - What runs again when it is red, in a reader's words; tests of one unit run
  *   again together
- * @property {string[]} select - The arguments that select that unit alone
+ * @property {string[]} select - The arguments that select it alone, or with its whole unit
  */
 
 /**
@@ -103,12 +105,14 @@ import { vitestAdapter } from "./vitest-adapter.mjs";
  * @property {string} lane - The lane its part shows as when the plan names none
  * @property {(tools: CounterTools) => Counter} counter - What counts it
  * @property {boolean} mixes - Its parts of one place run together and show as one lane
- * @property {boolean} takesWorkers - Its worker count follows from the workers the run holds
+ * @property {import("./worker-count.mjs").Workers} [workers] - How its worker count follows from the
+ *   workers the run holds
  * @property {boolean} records - A command of it leaves a `run.json` of its own
  * @property {(report: Record<string, any>) => { passed: number, total: number } | null} [tests] - The
  *   tests its JSON report counts, null for a report that is not its own
  * @property {RecordBlock} [record] - What a run's record says of it
  * @property {Framework} [framework] - Set when `dop check` can start it itself
+ * @property {string} [prepare] - The shell command that readies a target for it, before its run starts
  */
 
 /** The adapters by their name in a plan, in the order a progress line shows them. @type {Record<string, Adapter>} */
@@ -152,13 +156,20 @@ export function frameworkOf(id) {
 }
 
 /**
- * Whether one of the counted parts takes its worker count from the run's workers.
+ * The frameworks a run sizes: the one `dop check` starts itself, or for a script of the project's own
+ * each that takes its count from there.
  *
- * @param {readonly string[]} counted - The keys the run counts under
- * @returns {boolean} True when one does
+ * @param {string | null} id - The plan's `adapter`, null for a script of the project's own
+ * @param {readonly string[]} [counted] - The keys the script counts under, default any
+ * @returns {{ name: string, workers: import("./worker-count.mjs").Workers }[]} Each with its name
  */
-export function takesWorkers(counted) {
-  return Object.values(ADAPTERS).some(
-    (a) => a.takesWorkers && counted.includes(a.counts),
+export function sizedBy(id, counted) {
+  return Object.entries(ADAPTERS).flatMap(([name, { workers, counts }]) =>
+    workers &&
+    (id === null
+      ? workers.handed && (counted?.includes(counts) ?? true)
+      : id === name)
+      ? [{ name, workers }]
+      : [],
   );
 }

@@ -127,7 +127,7 @@ if (!isRemote) {
       budget: Number(spec.budget || 5),
       ...(spec.fallback ? { fallback: String(spec.fallback) } : {}),
     },
-    { counted: spec.expect ?? [] },
+    { adapter: spec.adapter ?? null, counted: spec.expect ?? [] },
   );
   Object.assign(env, granted.env);
   if (log) appendFileSync(log, granted.line);

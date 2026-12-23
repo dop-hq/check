@@ -52,7 +52,7 @@ export const RETRY_UNIT_MS = 60_000;
  * @typedef {object} RetryUnit
  * @property {string} name - What a reader calls it
  * @property {string[]} select - The arguments that select it
- * @property {OutcomeTest[]} tests - Its red tests
+ * @property {OutcomeTest[]} tests - Its red tests, and those a red one kept from running
  */
 
 /**
@@ -66,17 +66,16 @@ export function retryPlan(outcome) {
   /** @type {Map<string, RetryUnit>} */
   const units = new Map();
   for (const test of outcome.tests) {
-    if (test.status !== "failed") continue;
-    const unit = units.get(test.unit);
-    if (unit) unit.tests.push(test);
-    else
-      units.set(test.unit, {
-        name: test.unit,
-        select: test.select,
-        tests: [test],
-      });
+    if (!["failed", "unreached"].includes(test.status)) continue;
+    const { select, tests } = units.get(test.unit) ?? { select: [], tests: [] };
+    units.set(test.unit, {
+      name: test.unit,
+      select: [...new Set([...select, ...test.select])],
+      tests: [...tests, test],
+    });
   }
-  return units.size > 0 && units.size <= MAX_RETRY_UNITS
+  return outcome.tests.some((test) => test.status === "failed") &&
+    units.size <= MAX_RETRY_UNITS
     ? [...units.values()]
     : null;
 }
@@ -88,7 +87,7 @@ export function retryPlan(outcome) {
  * @param {RetryUnit} unit - The unit
  * @param {number} code - The exit code of its run alone
  * @param {Outcome | null} outcome - What that run left, null for none
- * @returns {boolean} True when each of its red tests passed
+ * @returns {boolean} True when each of its tests passed
  */
 export function greenAlone(unit, code, outcome) {
   if (code !== 0) return false;
@@ -175,7 +174,10 @@ export async function retryReds({
   }
   count();
   const at = new Date(now).toISOString();
-  const flaky = green.flatMap((unit) => unit.tests);
+  // A test that only never ran lost no race.
+  const flaky = green.flatMap((unit) =>
+    unit.tests.filter((test) => test.status === "failed"),
+  );
   const names = (/** @type {RetryUnit[]} */ list) => list.map((u) => u.name);
   let error = null;
   const path = ledgerPath(env);

@@ -253,6 +253,31 @@ describe("the progress of a running run", () => {
     expect(tracker.snapshot().parts.e2e).toMatchObject({ done: 3, red: 1 });
   });
 
+  it("counts the retry of dop check beside the e2e run, by its units", () => {
+    const file = join(dir, "counts.json");
+    const tracker = new Tracker(file, () => 0);
+    tracker.feed(
+      "Running 2 tests using 1 worker\n  ✓  1 e2e/a.spec.ts:1:1 › a (1s)\n  ✘  2 e2e/a b.spec.ts:2:1 › group › b (1s)\n",
+    );
+    expect(tracker.reds()).toMatchObject([
+      { file: "e2e/a b.spec.ts", name: "group › b" },
+    ]);
+    writeFileSync(
+      retryProgressFile(file),
+      JSON.stringify({ done: 0, total: 3, red: 0 }),
+    );
+    tracker.feed(
+      "Running 1 test using 1 worker\n  ✓  1 e2e/a b.spec.ts:2:1 › group › b (1s)\n",
+    );
+    expect(tracker.snapshot().parts["e2e"]).toMatchObject({
+      done: 2,
+      total: 2,
+      red: 1,
+      finished: false,
+      retry: { done: 0, total: 3 },
+    });
+  });
+
   it("keeps the main e2e count when the runner retries a red test alone", () => {
     const tracker = new Tracker(null);
     tracker.feed(

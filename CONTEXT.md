@@ -3,7 +3,7 @@
 | Term | Meaning |
 |---|---|
 | **call** | One `dop check <kind> [args]`. |
-| **kind** | What a call asks, by name: `test`, `related`, or a word of the project's rules. It is the route in `dop-burst`'s policy. |
+| **kind** | What a call asks, by name: `test`, `related`, `e2e`, or a word of the project's rules. It is the route in `dop-burst`'s policy. |
 | **rules** | The project's command that answers `plan` and `settle`. |
 | **plan** | What a call runs, as the rules answer it. |
 | **answer** | A plan that needs no run: an exit code and what to print. |
@@ -17,5 +17,5 @@
 | **outcome** | How a framework's run ended, test by test, whatever its exit code says. |
 | **run folder** | The folder a run leaves: `log.txt`, `run.json`, `handback.md`, reports. |
 | **digest** | The short text a call prints in place of the log. |
-| **isolated retry** | What a red test belongs to, its file or the test itself, run once more, alone on one worker. |
+| **isolated retry** | What a red test belongs to, its Vitest file or the Playwright test itself with those it kept from running, run once more, alone on one worker. |
 | **target**, **slot**, **backend** | As in `dop-burst`. |
