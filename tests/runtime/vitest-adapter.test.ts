@@ -45,7 +45,11 @@ describe("the Vitest of a project that knows nothing of dop check", () => {
 
 describe("the Vitest of a project whose config reads the environment", () => {
   const command = (argv: string[], counted: boolean) =>
-    vitestAdapter.command(argv, { configured: true, counted, dir: "/dir" });
+    vitestAdapter.framework.command(argv, {
+      configured: true,
+      counted,
+      dir: "/dir",
+    });
 
   it("names the counting reporter only where the call replaces the config's reporters", () => {
     expect(command(["v.mjs", "run"], true)).toEqual(["v.mjs", "run"]);

@@ -5,13 +5,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   Tracker,
   measure,
-  retryProgressFile,
 } from "../../src/dop_check/runtime/runner/run-progress.mjs";
 import {
   FileFeed,
   LANES_ENV,
   fileEventsFile,
 } from "../../src/dop_check/runtime/runner/file-feed.mjs";
+import { retryProgressFile } from "../../src/dop_check/runtime/runner/reporter-counter.mjs";
 import ProgressReporter from "../../src/dop_check/runtime/runner/vitest-progress-reporter.mjs";
 
 /** The hooks a test calls, with as much of Vitest's own objects as the reporter reads. */

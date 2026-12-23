@@ -4,15 +4,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  MAX_RETRY_FILES,
+  MAX_RETRY_UNITS,
   RETRY_BUDGET_MS,
-  RETRY_FILE_MS,
+  RETRY_UNIT_MS,
+  greenAlone,
   retryPlan,
-  retryEnv,
-  retryRedFiles,
+  retryReds,
   runRetried,
-} from "../../src/dop_check/runtime/runner/vitest-retry.mjs";
-import { retryFlags } from "../../src/dop_check/runtime/runner/vitest-adapter.mjs";
+} from "../../src/dop_check/runtime/runner/retry.mjs";
+import {
+  retryFlags,
+  vitestAdapter,
+} from "../../src/dop_check/runtime/runner/vitest-adapter.mjs";
 
 const ROOT = join(import.meta.dirname, "../..");
 const RUNNER = join(ROOT, "src/dop_check/runtime/runner");
@@ -23,6 +26,23 @@ const red = (extra = {}) => ({
   tests: [{ file: "tests/a.test.ts", name: "a > b" }],
   ...extra,
 });
+const { framework } = vitestAdapter;
+
+/** What a run says of its tests when Vitest's reporter left `said`. */
+const outcomeOf = (said: object | null) => {
+  const dir = mkdtempSync(join(tmpdir(), "vitest-outcome-"));
+  try {
+    const file = join(dir, "outcome.json");
+    if (said) writeFileSync(file, JSON.stringify(said));
+    return framework.outcome(file);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+};
+const planOf = (said: object | null) =>
+  retryPlan(outcomeOf(said))?.map((unit) => unit.name) ?? null;
+const aloneEnv = (env: NodeJS.ProcessEnv) =>
+  framework.leavesAlone(env, { dir: "/tmp" }).env;
 
 describe("the isolated retry of a red unit-test file", () => {
   let dir: string;
@@ -39,35 +59,56 @@ describe("the isolated retry of a red unit-test file", () => {
     env: NodeJS.ProcessEnv = {},
   ) => {
     const ran: string[] = [];
-    return retryRedFiles({
-      outcome,
+    return retryReds({
+      outcome: outcomeOf(outcome),
       env: { DOP_CHECK_FLAKY_LEDGER: ledger, ...env },
       sha: "abc1234",
       runDir: "/runs/x",
       write: () => {},
-      run: async (file: string) => {
-        ran.push(file);
-        return codes[file] ?? 0;
+      run: async ({ name }) => {
+        ran.push(name);
+        return (codes[name] ?? 0) === 0;
       },
     }).then((result) => ({ ...result, ran }));
   };
 
   it("retries only a run whose reds all belong to test files", () => {
-    expect(retryPlan(red())).toEqual(["tests/a.test.ts"]);
-    expect(retryPlan(red({ unhandled: 1 }))).toBeNull();
-    expect(retryPlan(red({ reason: "interrupted" }))).toBeNull();
-    expect(retryPlan(red({ failed: [] }))).toBeNull();
+    expect(planOf(red())).toEqual(["tests/a.test.ts"]);
+    expect(planOf(red({ unhandled: 1 }))).toBeNull();
+    expect(planOf(red({ reason: "interrupted" }))).toBeNull();
+    expect(planOf(red({ failed: [] }))).toBeNull();
     expect(
-      retryPlan(
+      planOf(
         red({
           failed: Array.from(
-            { length: MAX_RETRY_FILES + 1 },
+            { length: MAX_RETRY_UNITS + 1 },
             (_, i) => `t${String(i)}.test.ts`,
           ),
         }),
       ),
     ).toBeNull();
-    expect(retryPlan(null)).toBeNull();
+    expect(planOf(null)).toBeNull();
+  });
+
+  it("takes a run alone as green only when each red test passed in the report it left", () => {
+    const [unit] = retryPlan(outcomeOf(red())) ?? [];
+    if (!unit) throw new Error("no unit");
+    const after = (status: string) =>
+      outcomeOf(
+        red({
+          reason: "passed",
+          failed: [],
+          tests: [{ file: "tests/a.test.ts", name: "a > b", status }],
+        }),
+      );
+    expect(greenAlone(unit, 0, null)).toBe(true);
+    expect(greenAlone(unit, 1, null)).toBe(false);
+    expect(greenAlone(unit, 0, after("passed"))).toBe(true);
+    expect(greenAlone(unit, 1, after("passed"))).toBe(false);
+    expect(greenAlone(unit, 0, after("skipped"))).toBe(false);
+    expect(greenAlone(unit, 0, { ended: true, problems: [], tests: [] })).toBe(
+      false,
+    );
   });
 
   it("retries on every machine whose no-retry switch is off, under CI too when it says so", async () => {
@@ -85,6 +126,7 @@ describe("the isolated retry of a red unit-test file", () => {
     const started: NodeJS.ProcessEnv[] = [];
     const alone: string[] = [];
     const code = await runRetried({
+      framework,
       env: { DOP_CHECK_FLAKY_LEDGER: ledger },
       write: () => {},
       start: async (extra: NodeJS.ProcessEnv) => {
@@ -95,8 +137,8 @@ describe("the isolated retry of a red unit-test file", () => {
         );
         return 1;
       },
-      retry: async (file: string) => {
-        alone.push(file);
+      retry: async ({ select }) => {
+        alone.push(...select);
         return 0;
       },
     });
@@ -105,6 +147,7 @@ describe("the isolated retry of a red unit-test file", () => {
     expect(alone).toEqual(["tests/a.test.ts"]);
     expect(readFileSync(ledger, "utf8")).toContain("tests/a.test.ts::a > b");
     const strict = await runRetried({
+      framework,
       env: { CI: "true", DOP_CHECK_FLAKY_LEDGER: ledger },
       write: () => {},
       start: async (extra: NodeJS.ProcessEnv) => {
@@ -191,17 +234,17 @@ describe("the isolated retry of a red unit-test file", () => {
     let now = 0;
     const ran: string[] = [];
     const files = ["tests/a.test.ts", "tests/b.test.ts", "tests/c.test.ts"];
-    const result = await retryRedFiles({
-      outcome: red({ failed: files, tests: [] }),
+    const result = await retryReds({
+      outcome: outcomeOf(red({ failed: files, tests: [] })),
       env: { DOP_CHECK_FLAKY_LEDGER: ledger },
       write: () => {},
       // every rerun takes the whole budget bar one file's reckoning
       clock: () => now,
       budgetMs: RETRY_BUDGET_MS,
-      run: async (file: string) => {
-        ran.push(file);
-        now += RETRY_BUDGET_MS - RETRY_FILE_MS + 1;
-        return 0;
+      run: async ({ name }) => {
+        ran.push(name);
+        now += RETRY_BUDGET_MS - RETRY_UNIT_MS + 1;
+        return true;
       },
     });
     expect(ran).toEqual(["tests/a.test.ts"]);
@@ -298,20 +341,20 @@ if (first) {
   });
 
   it("counts every red file of the run, and names the one that runs now", async () => {
-    const progress = join(dir, "vitest.json");
+    const progress = join(dir, "counts.json");
     const told = () =>
-      JSON.parse(readFileSync(join(dir, "vitest.retry.json"), "utf8"));
+      JSON.parse(readFileSync(join(dir, "counts.retry.json"), "utf8"));
     const seen: unknown[] = [];
-    await retryRedFiles({
-      outcome: red({ failed: ["a.test.ts", "b.test.ts"] }),
+    await retryReds({
+      outcome: outcomeOf(red({ failed: ["a.test.ts", "b.test.ts"] })),
       env: {
         DOP_CHECK_FLAKY_LEDGER: ledger,
         DOP_CHECK_PROGRESS_FILE: progress,
       },
       write: () => {},
-      run: (file: string) => {
+      run: ({ name }) => {
         seen.push(told());
-        return Promise.resolve(file === "a.test.ts" ? 1 : 0);
+        return Promise.resolve(name !== "a.test.ts");
       },
     });
     expect([...seen, told()]).toEqual([
@@ -321,7 +364,7 @@ if (first) {
     ]);
     // a file run alone counts into no file of the run
     expect(
-      retryEnv({ DOP_CHECK_PROGRESS_FILE: progress })[
+      aloneEnv({ DOP_CHECK_PROGRESS_FILE: progress })[
         "DOP_CHECK_PROGRESS_FILE"
       ],
     ).toBe("");
@@ -329,7 +372,7 @@ if (first) {
 
   it("retries on one worker on a dedicated runner too, whatever count the run had", () => {
     expect(
-      retryEnv({
+      aloneEnv({
         DOP_CHECK_DEDICATED_RUNNER: "1",
         DOP_CHECK_VITEST_MAX_WORKERS: "8",
       })["DOP_CHECK_VITEST_MAX_WORKERS"],
@@ -358,7 +401,8 @@ if (first) {
     );
     writeFileSync(join(dir, "a.test.js"), body);
     const args = [
-      join(RUNNER, "vitest-retry.mjs"),
+      join(RUNNER, "retry.mjs"),
+      "vitest",
       "--launch",
       join(ROOT, "node_modules/vitest/vitest.mjs"),
       ...(files ? ["related", "--run", ...files] : ["run"]),

@@ -16,7 +16,7 @@ import {
   startBurstProgress,
   yardstick,
 } from "../../src/dop_check/runtime/runner/burst-progress.mjs";
-import { TURBO_TOTAL_PREFIX } from "../../src/dop_check/runtime/runner/run-progress.mjs";
+import { TURBO_TOTAL_PREFIX } from "../../src/dop_check/runtime/runner/turbo-adapter.mjs";
 
 const past = (total: number, ms: number) => ({
   wallMs: ms,

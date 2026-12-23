@@ -1,9 +1,9 @@
 /**
- * What the Vitest progress reporter (`vitest-progress-reporter.mjs`) says per test file while
+ * What a framework's progress reporter (`vitest-progress-reporter.mjs`) says per test file while
  * a run is on: the file list, each start, each end.
  */
 
-/** The lanes a run's plan names, as JSON: the lane of each Vitest project that has one of its own. */
+/** The lanes a run's plan names, as JSON: the lane of each test project that has one of its own. */
 export const LANES_ENV = "DOP_CHECK_PROGRESS_LANES";
 
 /**
@@ -19,14 +19,14 @@ export const LANES_ENV = "DOP_CHECK_PROGRESS_LANES";
 /**
  * The file beside a progress file that takes one JSON line per event.
  *
- * @param {string} file - The run's progress file (`vitest.json`)
- * @returns {string} `vitest.files.jsonl`
+ * @param {string} file - The run's progress file (`counts.json`)
+ * @returns {string} `counts.files.jsonl`
  */
 export function fileEventsFile(file) {
   return `${file.replace(/\.json$/, "")}.files.jsonl`;
 }
 
-/** Collects the events of one Vitest run; a new file list starts over. */
+/** Collects the events of one run; a new file list starts over. */
 export class FileFeed {
   rest = "";
   /** @type {string[]} */

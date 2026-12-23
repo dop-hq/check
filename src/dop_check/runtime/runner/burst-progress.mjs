@@ -9,6 +9,7 @@ import {
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import process from "node:process";
+import { ADAPTERS } from "./adapters.mjs";
 import { FileFeed, fileEventsFile } from "./file-feed.mjs";
 import { forecast } from "./file-forecast.mjs";
 import { keepTimes, median } from "./file-times.mjs";
@@ -65,11 +66,11 @@ const CHECKED_AT = [25, 50, 75];
  */
 
 /**
- * One kind of work of a run: `checks`, `unit`, `infra`, `browser` or `e2e`.
+ * One kind of work of a run, such as `checks`, `unit` or `e2e`.
  *
  * @typedef {object} Lane
  * @property {string} kind - The kind
- * @property {number} done - Units done: turbo tasks started, test files, e2e tests
+ * @property {number} done - Units done: tasks started, test files or tests
  * @property {number | null} total - Units in all, null when unknown
  * @property {boolean} exact - Whether the run itself told the total
  * @property {boolean} finished - Whether it is through
@@ -136,11 +137,11 @@ export function keepRemote(env, key, folder, runner) {
 const inS = (ms) => Math.round(ms / 1000);
 
 /**
- * The lanes of the Vitest files, one per kind. They share the workers, so they share their end.
+ * The lanes of the test files, one per kind. They share the workers, so they share their end.
  *
  * @param {FileFeed} feed - The files' events
  * @param {import("./file-times.mjs").Usual} usual - What is known of them
- * @param {{ finishAt: number | null, retry?: Lane["retry"] | undefined, finished: boolean }} state - The Vitest run's
+ * @param {{ finishAt: number | null, retry?: Lane["retry"] | undefined, finished: boolean }} state - The part's
  * @returns {Lane[]} The lanes
  */
 function fileLanes(feed, usual, { finishAt, retry, finished }) {
@@ -182,7 +183,7 @@ function fileLanes(feed, usual, { finishAt, retry, finished }) {
  * moved.
  *
  * @remarks
- * While Vitest runs, the time left comes from the usual time of each file
+ * While test files run, the time left comes from the usual time of each file
  * (`file-forecast.mjs`), and the share done is a share of the time; without the files' events
  * both come from the counts ({@link measure}). A share told once never falls.
  *
@@ -197,7 +198,7 @@ function fileLanes(feed, usual, { finishAt, retry, finished }) {
  * @param {number} [options.tickMs] - Interval
  * @param {() => number} [options.clock] - The clock
  * @returns {{ file: string, feed: (chunk: string) => void, tick: () => void, stop: (code: number) => Kept | null }}
- *   `file` is the Vitest reporter's (`DOP_CHECK_PROGRESS_FILE`), `feed` takes output, `stop` prints the
+ *   `file` is the counting reporter's (`DOP_CHECK_PROGRESS_FILE`), `feed` takes output, `stop` prints the
  *   last counts and returns what the run leaves
  */
 export function startBurstProgress({
@@ -210,7 +211,7 @@ export function startBurstProgress({
   clock = Date.now,
 }) {
   const dir = mkdtempSync(join(tmpdir(), "dop-check-progress-"));
-  const file = join(dir, "vitest.json");
+  const file = join(dir, "counts.json");
   const tracker = new Tracker(file, clock);
   const files = new FileFeed();
   const tails = [
@@ -225,14 +226,18 @@ export function startBurstProgress({
 
   /** @param {import("./run-progress.mjs").Snapshot} snapshot @param {number} now @returns {{ share: number | null, restMs: number | null, pace: number | null, filesRestMs: number | null }} */
   const estimate = (snapshot, now) => {
-    const { vitest, e2e } = snapshot.parts;
-    if (vitest && files.list.length > 0) {
+    const filesPart = partsOf(snapshot, "files")[0]?.part;
+    if (filesPart && files.list.length > 0) {
       const f = forecast(files, usual, now);
-      const alone = vitest.retry && vitest.retry.done < vitest.retry.total;
-      const after =
-        e2e || expect.includes("e2e")
-          ? restOfTests(e2e, snapshot.times?.["e2e"], now)
-          : 0;
+      const alone =
+        filesPart.retry && filesPart.retry.done < filesPart.retry.total;
+      /** @type {number | null} */
+      let after = 0;
+      for (const { counts } of ADAPTERS_OF.tests())
+        if (snapshot.parts[counts] || expect.includes(counts)) {
+          const rest = restOfTests(counts, snapshot, now);
+          after = after === null || rest === null ? null : after + rest;
+        }
       const restMs =
         alone || f.restMs === null || after === null ? null : f.restMs + after;
       // From the first thing counted: until then the tools only start up.
@@ -256,7 +261,8 @@ export function startBurstProgress({
     // A run by what changed has another scope each time: how many files the last one had says nothing.
     const seen = Object.keys(snapshot.parts);
     const told = Object.keys(past?.parts ?? {}).filter(
-      (part) => past?.whole || part !== "vitest",
+      (part) =>
+        past?.whole || !ADAPTERS_OF.files().some((a) => a.counts === part),
     );
     if (!expect.every((part) => seen.includes(part) || told.includes(part)))
       return { share: null, restMs: null, pace: null, filesRestMs: null };
@@ -269,15 +275,16 @@ export function startBurstProgress({
     };
   };
 
-  /** @param {import("./run-progress.mjs").Part | undefined} e2e @param {import("./run-progress.mjs").PartTime | undefined} time @param {number} now @returns {number | null} */
-  const restOfTests = (e2e, time, now) => {
-    if (!e2e) return past?.parts["e2e"]?.ms ?? null;
-    if (e2e.finished) return 0;
-    const total = e2e.total ?? 0;
-    const elapsed = now - (time?.start ?? now);
-    const before = past?.parts["e2e"];
-    if (total > 0 && e2e.done >= total * 0.1)
-      return (elapsed * (total - e2e.done)) / e2e.done;
+  /** The time left of a part that counts tests. @param {string} name @param {import("./run-progress.mjs").Snapshot} snapshot @param {number} now @returns {number | null} */
+  const restOfTests = (name, snapshot, now) => {
+    const part = snapshot.parts[name];
+    const before = past?.parts[name];
+    if (!part) return before?.ms ?? null;
+    if (part.finished) return 0;
+    const total = part.total ?? 0;
+    const elapsed = now - (snapshot.times?.[name]?.start ?? now);
+    if (total > 0 && part.done >= total * 0.1)
+      return (elapsed * (total - part.done)) / part.done;
     return before?.ms && before.total
       ? Math.max(0, (before.ms * total) / before.total - elapsed)
       : null;
@@ -285,7 +292,6 @@ export function startBurstProgress({
 
   /** @param {import("./run-progress.mjs").Snapshot} snapshot @param {number} now @param {ReturnType<typeof estimate>} told @returns {Lane[]} */
   const lanesOf = (snapshot, now, told) => {
-    const { turbo, vitest, e2e } = snapshot.parts;
     /** @type {(kind: string, name: string, part: import("./run-progress.mjs").Part, restMs: number | null) => Lane} */
     const lane = (kind, name, part, restMs) => {
       const time = snapshot.times?.[name];
@@ -306,41 +312,27 @@ export function startBurstProgress({
         ...(part.retry ? { retry: part.retry } : {}),
       };
     };
-    const turboMs = past?.parts["turbo"]?.ms;
-    const turboRest =
-      turbo && turboMs
-        ? turboMs - (now - (snapshot.times?.["turbo"]?.start ?? now))
+    return Object.values(ADAPTERS).flatMap((adapter) => {
+      const { counts: name, unit, lane: kind } = adapter;
+      const part = snapshot.parts[name];
+      if (unit === "files" && files.list.length > 0)
+        return fileLanes(files, usual, {
+          finishAt:
+            told.filesRestMs === null ? null : inS(now + told.filesRestMs),
+          retry: part?.retry,
+          finished: Boolean(part?.finished),
+        });
+      if (!part) return [];
+      if (unit === "files")
+        return [{ ...lane(kind, name, part, null), tests: part.tests ?? 0 }];
+      if (unit === "tests")
+        return [lane(kind, name, part, restOfTests(name, snapshot, now))];
+      const usualMs = past?.parts[name]?.ms;
+      const rest = usualMs
+        ? usualMs - (now - (snapshot.times?.[name]?.start ?? now))
         : 0;
-    return [
-      ...(turbo
-        ? [lane("checks", "turbo", turbo, turboRest > 0 ? turboRest : null)]
-        : []),
-      ...(files.list.length > 0
-        ? fileLanes(files, usual, {
-            finishAt:
-              told.filesRestMs === null ? null : inS(now + told.filesRestMs),
-            retry: vitest?.retry,
-            finished: Boolean(vitest?.finished),
-          })
-        : vitest
-          ? [
-              {
-                ...lane("tests", "vitest", vitest, null),
-                tests: vitest.tests ?? 0,
-              },
-            ]
-          : []),
-      ...(e2e
-        ? [
-            lane(
-              "e2e",
-              "e2e",
-              e2e,
-              restOfTests(e2e, snapshot.times?.["e2e"], now),
-            ),
-          ]
-        : []),
-    ];
+      return [lane(kind, name, part, rest > 0 ? rest : null)];
+    });
   };
 
   const redsOf = () =>
@@ -356,11 +348,12 @@ export function startBurstProgress({
           }),
         );
       }),
-      ...[...tracker.e2eReds.values()].map((red) => ({
-        kind: "e2e",
-        ...red,
+      ...tracker.reds().map(({ lane, file: path, name, at }) => ({
+        kind: lane,
+        file: path,
+        name,
+        at: inS(at),
         message: "",
-        at: inS(red.at),
       })),
     ].slice(-NAMED.reds);
 
@@ -372,16 +365,17 @@ export function startBurstProgress({
     const told = estimate(snapshot, now);
     const finishAt = told.restMs === null ? null : inS(now + told.restMs);
     const running = [...files.running];
-    const turboRunning =
-      running.length === 0 && !snapshot.parts.turbo?.finished
-        ? [...tracker.turboRunning]
-            .sort(([, a], [, b]) => b.active - a.active || b.since - a.since)
+    const units =
+      running.length === 0
+        ? tracker
+            .running()
+            .sort((a, b) => b.active - a.active || b.since - a.since)
             .slice(0, NAMED.running)
         : [];
     const counts = JSON.stringify([
       snapshot.parts,
       running,
-      turboRunning.map(([name]) => name),
+      units.map(({ name }) => name),
       files.ended.size,
     ]);
     const moved =
@@ -437,8 +431,8 @@ export function startBurstProgress({
                   usual_seconds: ms ? Math.max(1, inS(ms)) : null,
                 };
               })
-          : turboRunning.map(([name, { since }]) => ({
-              kind: "checks",
+          : units.map(({ lane, name, since }) => ({
+              kind: lane,
               file: name,
               since: inS(since),
               usual_seconds: null,
@@ -474,7 +468,10 @@ export function startBurstProgress({
         all && green.length >= SPEED_FILES && wall > 0 && work > 0
           ? work / wall / files.workers
           : null,
-      miss: all && !tracker.snapshot().parts.e2e ? median(misses) : null,
+      miss:
+        all && partsOf(tracker.snapshot(), "tests").length === 0
+          ? median(misses)
+          : null,
     };
   };
 
@@ -505,6 +502,26 @@ export function startBurstProgress({
       };
     },
   };
+}
+
+/** The adapters by what they count. */
+const ADAPTERS_OF = {
+  files: () => Object.values(ADAPTERS).filter((a) => a.unit === "files"),
+  tests: () => Object.values(ADAPTERS).filter((a) => a.unit === "tests"),
+};
+
+/**
+ * The parts of a snapshot that count one kind of unit.
+ *
+ * @param {import("./run-progress.mjs").Snapshot} snapshot - What is known
+ * @param {keyof typeof ADAPTERS_OF} unit - The unit
+ * @returns {{ name: string, part: import("./run-progress.mjs").Part }[]} The parts and their keys
+ */
+function partsOf(snapshot, unit) {
+  return ADAPTERS_OF[unit]().flatMap(({ counts }) => {
+    const part = snapshot.parts[counts];
+    return part ? [{ name: counts, part }] : [];
+  });
 }
 
 /** How many files a run needs before its speed says something about the runner. */

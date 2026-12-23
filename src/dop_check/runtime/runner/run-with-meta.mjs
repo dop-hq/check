@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { availableParallelism, freemem, totalmem } from "node:os";
-import { join } from "node:path";
 import process from "node:process";
+import { DESCRIBED } from "./adapters.mjs";
 import { collectEnv } from "./run-env.mjs";
 import { startRunMeta } from "./run-meta.mjs";
-import { readNotes, readScope, runResult } from "./run-result.mjs";
+import { countsOf, readNotes, readScope, runResult } from "./run-result.mjs";
 import { dedicatedRunner } from "./machine-switches.mjs";
 import { WORKERS_ENV, runnerRecord, vitestWorkers } from "./vitest-workers.mjs";
 
@@ -16,8 +16,9 @@ import { WORKERS_ENV, runnerRecord, vitestWorkers } from "./vitest-workers.mjs";
  * that leaves no record of its own.
  *
  *     node run-with-meta.mjs --dir <run folder> [--kind verify]
- *       [--task <id>] [--commit-run] -- <command> [args…]
+ *       [--task <id>] [--adapter <name>] [--commit-run] -- <command> [args…]
  *
+ * `--adapter` names the framework the command is, whose configuration the record then describes.
  * `--commit-run` says the command tests a commit in a checkout beside the repo.
  * The command inherits stdio and gets `DOP_CHECK_RUN_DIR=<run folder>`, where
  * the tests write their JSON report as `results.json`.
@@ -39,7 +40,7 @@ const flag = (/** @type {string} */ name) => {
 const runDir = flag("--dir");
 if (!runDir || command.length === 0) {
   process.stderr.write(
-    "usage: run-with-meta.mjs --dir <run folder> [--kind k] [--task id] [--commit-run] -- <command…>\n",
+    "usage: run-with-meta.mjs --dir <run folder> [--kind k] [--task id] [--adapter name] [--commit-run] -- <command…>\n",
   );
   process.exit(2);
 }
@@ -60,27 +61,9 @@ if (kind !== "checks" && dedicatedRunner() && !process.env[WORKERS_ENV]) {
 
 let aborted = false;
 
-/**
- * Read the Vitest JSON report the command left, if any.
- *
- * @returns {{ total: number } | null} Tests the run selected, null without a report
- */
-function readReport() {
-  try {
-    const report = JSON.parse(
-      readFileSync(join(runDir ?? "", "results.json"), "utf8"),
-    );
-    return typeof report.numTotalTests === "number"
-      ? { total: report.numTotalTests }
-      : null;
-  } catch {
-    return null;
-  }
-}
-
 startRunMeta({
   env: await collectEnv({
-    runner: "vitest",
+    runner: flag("--adapter") ?? DESCRIBED,
     cwd: process.cwd(),
     args: command.slice(1),
   }),
@@ -93,7 +76,7 @@ startRunMeta({
   cwd: process.cwd(),
   unmeasured: ["lock_wait", "setup", "webserver_start", "teardown"],
   finalize: (code) => {
-    const report = readReport();
+    const report = countsOf(runDir);
     let outcome = code === 0 ? "passed" : "failed";
     if (aborted) outcome = "aborted";
     else if (report?.total === 0) outcome = "no_tests";

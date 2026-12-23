@@ -12,7 +12,7 @@ import { basename, join, relative, sep } from "node:path";
 import process from "node:process";
 import { bodyArgs, bodySpec } from "./body-command.mjs";
 import { snapshot } from "./checkout-state.mjs";
-import { adapterOf, frameworkOf } from "../runner/adapters.mjs";
+import { adapterOf } from "../runner/adapters.mjs";
 import { LANES_ENV } from "../runner/file-feed.mjs";
 import { findMachinePath, machinePlaces } from "./find-machine-path.mjs";
 import {
@@ -31,6 +31,7 @@ import {
 } from "./plan-lanes.mjs";
 import { burstSync, runBurst, shellQuote } from "./start-burst.mjs";
 import { makeRunFolder } from "./run-digest.mjs";
+import { retriedCommand } from "../runner/retry.mjs";
 import { loadHistory } from "../runner/run-progress.mjs";
 import { defaultWorkers } from "./default-workers.mjs";
 import { HERE_DIR, settleHere, settleRemote } from "./run-remote-settle.mjs";
@@ -162,11 +163,10 @@ function remoteBody(
       a.startsWith(`${root}${sep}`) ? relative(join(root, project), a) : a,
     ),
   ];
-  const framework = frameworkOf(adapter);
   return [
     "node",
-    ...(framework
-      ? framework.onTarget(argv, { configured, dir: shipRunner().dir })
+    ...(adapter
+      ? retriedCommand(adapter, argv, { configured, dir: shipRunner().dir })
       : argv),
   ];
 }

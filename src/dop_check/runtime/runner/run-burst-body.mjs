@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * The one body of a call, started by `dop-burst` or directly (`run-direct.mjs`):
- * - When executed on the caller's checkout, runs the local body with Vitest worker sizing,
- *   isolated retry for `test`, and `run-with-meta.mjs` into `DOP_CHECK_RUN_DIR`.
+ * - When executed on the caller's checkout, runs the local body with the workers it was granted,
+ *   the isolated retry of a framework's reds, and `run-with-meta.mjs` into `DOP_CHECK_RUN_DIR`.
  * - When executed inside a remote/isolated workspace (either directly or after a waiting local
  *   run is pushed mid-wait to remote), stages the patched index, records `tree.txt`, disables
  *   stamping (`DOP_CHECK_NO_STAMP=1`), and writes `run.json`, `log.txt`, and `flaky-ledger.jsonl`
@@ -36,12 +36,12 @@ import {
 import { LANES_ENV } from "./file-feed.mjs";
 import { grantWorkers } from "./grant-workers.mjs";
 import { unpackText } from "./pack-argument.mjs";
+import { runRetried, shaOf } from "./retry.mjs";
 import { saveHistory } from "./run-progress.mjs";
 import { RUN_LEDGER_FILE, TREE_FILE } from "./remote-result.mjs";
 import { OUTPUT_TEED_ENV } from "./output-teed.mjs";
 import { SLOT_HELD_ENV } from "./run-limits.mjs";
 import { startChild } from "./start-child.mjs";
-import { retryEnv, runRetried, shaOf } from "./vitest-retry.mjs";
 import { RUNNER_HIDDEN } from "./worktree-tree.mjs";
 
 function safeReal(/** @type {string} */ p) {
@@ -165,6 +165,7 @@ const wrappedArgs = needsMeta
       runDir,
       "--kind",
       kind,
+      ...(spec.adapter ? ["--adapter", String(spec.adapter)] : []),
       ...(spec.commitRun ? ["--commit-run"] : []),
       "--",
       command,
@@ -213,16 +214,17 @@ function start(bin, binArgs, childEnv) {
 let code;
 if (framework) {
   code = await runRetried({
+    framework,
     start: (more) =>
       start(wrappedCommand, wrappedArgs, {
         ...env,
         ...more,
       }),
-    retry: (file) =>
+    retry: (unit, aloneEnv) =>
       start(
         process.execPath,
-        framework.alone(args, file, { configured }),
-        retryEnv(env),
+        framework.alone(args, unit.select, { configured }),
+        aloneEnv,
       ),
     env,
     progressFile: progress?.file,

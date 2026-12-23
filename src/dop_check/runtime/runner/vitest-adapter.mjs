@@ -5,7 +5,13 @@
  */
 
 import { join } from "node:path";
+import { readJsonObject } from "./json-file.mjs";
+import { reporterCounter } from "./reporter-counter.mjs";
+import { vitestRecord } from "./vitest-record.mjs";
 import { WORKERS_ENV } from "./vitest-workers.mjs";
+
+/** The variable that names the file `vitest-outcome-reporter.mjs` writes. */
+const OUTCOME_ENV = "DOP_CHECK_VITEST_OUTCOME";
 
 /** Whether an argument names a reporter. @param {string} a - The argument @returns {boolean} */
 const namesReporter = (a) => /^--reporters?(?:=|$)/.test(a);
@@ -55,7 +61,7 @@ export function launchArgs([command = "run", ...args], env, dir) {
     ...(env["DOP_CHECK_PROGRESS_FILE"]
       ? [`--reporter=${join(dir, "vitest-progress-reporter.mjs")}`]
       : []),
-    ...(env["DOP_CHECK_VITEST_OUTCOME"]
+    ...(env[OUTCOME_ENV]
       ? [`--reporter=${join(dir, "vitest-outcome-reporter.mjs")}`]
       : []),
     // An output file the call names is its own report's.
@@ -77,8 +83,56 @@ export function launchArgs([command = "run", ...args], env, dir) {
 /** The runner file that starts Vitest with {@link launchArgs}. */
 const LAUNCHER = "vitest-launch.mjs";
 
+/**
+ * What the outcome file of a run says of its tests. A red file runs again as a whole, since the tests
+ * of a file share its module state.
+ *
+ * @param {Record<string, any>} said - The file `vitest-outcome-reporter.mjs` wrote
+ * @returns {import("./adapters.mjs").Outcome} The outcome
+ */
+function outcomeOf(said) {
+  /** @type {(file: string, name: string, project: string | undefined, status: any) => import("./adapters.mjs").OutcomeTest} */
+  const test = (file, name, project, status) => ({
+    id: `${file}::${name}`,
+    file,
+    lane: project ?? "unit",
+    status,
+    unit: file,
+    select: [file],
+  });
+  const named = (said["tests"] ?? []).map(
+    (/** @type {Record<string, any>} */ t) =>
+      test(t["file"], t["name"], t["project"], t["status"] ?? "failed"),
+  );
+  /** @type {string[]} */
+  const red = said["failed"] ?? [];
+  return {
+    ended: said["reason"] === "passed" || said["reason"] === "failed",
+    problems:
+      said["unhandled"] === 0
+        ? []
+        : [`${String(said["unhandled"])} unhandled errors`],
+    // The red files give the order. A file that did not load has no test of its own.
+    tests: [
+      ...red.flatMap((file) => {
+        const own = named.filter(
+          (/** @type {import("./adapters.mjs").OutcomeTest} */ t) =>
+            t.file === file && t.status === "failed",
+        );
+        return own.length > 0
+          ? own
+          : [test(file, "*", said["projects"]?.[file], "failed")];
+      }),
+      ...named.filter(
+        (/** @type {import("./adapters.mjs").OutcomeTest} */ t) =>
+          t.status !== "failed",
+      ),
+    ],
+  };
+}
+
 /** @type {import("./adapters.mjs").Framework} */
-export const vitestAdapter = {
+const framework = {
   command(argv, { configured, counted, dir = import.meta.dirname }) {
     if (!configured) return [join(dir, LAUNCHER), ...argv];
     // A --reporter on the command line replaces the config's reporters, the counting one included.
@@ -88,7 +142,7 @@ export const vitestAdapter = {
   },
   alone(
     [vitest = "", , ...args],
-    file,
+    select,
     { configured, dir = import.meta.dirname },
   ) {
     return [
@@ -96,18 +150,48 @@ export const vitestAdapter = {
       vitest,
       "run",
       ...retryFlags(args),
-      file,
+      ...select,
     ];
   },
-  onTarget(argv, { configured, dir }) {
-    return [
-      join(dir, "vitest-retry.mjs"),
-      ...(configured ? [] : ["--launch"]),
-      ...vitestAdapter.command(argv, {
-        configured: true,
-        counted: configured,
-        dir,
-      }),
-    ];
+  owned: (env) => Boolean(env[OUTCOME_ENV]),
+  leaves({ dir }) {
+    const file = join(dir, "outcome.json");
+    return { file, env: { [OUTCOME_ENV]: file } };
   },
+  outcome(file) {
+    const said = readJsonObject(file);
+    return said ? outcomeOf(said) : null;
+  },
+  // No progress file, since the retry itself is counted, and no run folder, so the first run's
+  // `results.json` stays the run's report.
+  leavesAlone: (env) => ({
+    file: null,
+    env: {
+      ...env,
+      [WORKERS_ENV]: "1",
+      [OUTCOME_ENV]: "",
+      DOP_CHECK_PROGRESS_FILE: "",
+      DOP_CHECK_RUN_DIR: "",
+    },
+  }),
+};
+
+/** @type {import("./adapters.mjs").Adapter & { framework: import("./adapters.mjs").Framework }} */
+export const vitestAdapter = {
+  counts: "vitest",
+  unit: "files",
+  lane: "tests",
+  counter: reporterCounter,
+  mixes: true,
+  takesWorkers: true,
+  records: false,
+  tests: (report) =>
+    typeof report["numTotalTests"] === "number"
+      ? {
+          passed: Number(report["numPassedTests"] ?? 0),
+          total: report["numTotalTests"],
+        }
+      : null,
+  record: vitestRecord,
+  framework,
 };

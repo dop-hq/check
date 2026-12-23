@@ -12,8 +12,10 @@
 | **body** | The process that runs the tests, here or on a target. |
 | **caller** | The process on the caller's machine: it asks for the plan, starts `dop-burst` and settles. |
 | **runner files** | The files that run beside the tests and travel to a target. |
-| **adapter** | What `dop-check` knows of one test framework. |
+| **adapter** | What `dop-check` knows of one tool a part runs: how it starts, counts, repeats a red and is recorded. |
+| **reader** | What the digest reads of one framework's log and report. |
+| **outcome** | How a framework's run ended, test by test, whatever its exit code says. |
 | **run folder** | The folder a run leaves: `log.txt`, `run.json`, `handback.md`, reports. |
 | **digest** | The short text a call prints in place of the log. |
-| **isolated retry** | A red file run once more, alone on one worker. |
+| **isolated retry** | What a red test belongs to, its file or the test itself, run once more, alone on one worker. |
 | **target**, **slot**, **backend** | As in `dop-burst`. |

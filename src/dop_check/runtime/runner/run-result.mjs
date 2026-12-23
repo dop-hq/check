@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { ADAPTERS } from "./adapters.mjs";
 import { readJsonObject, writeWhole } from "./json-file.mjs";
 
 /**
@@ -128,28 +129,18 @@ export function writeRunJson(folder, fields, base) {
 }
 
 /**
- * The tests a run folder's JSON report counts: Vitest's or Playwright's.
+ * The tests a run folder's JSON report counts, whichever adapter's report it is.
  *
  * @param {string} runDir - The folder that holds `results.json`
  * @returns {{ passed: number, total: number } | null} The counts, null without a report
  */
 export function countsOf(runDir) {
   const report = readJsonObject(join(runDir, "results.json"));
-  const stats = /** @type {Record<string, number> | undefined} */ (
-    report?.["stats"]
-  );
-  if (stats && typeof stats["expected"] === "number") {
-    const { expected = 0, unexpected = 0, flaky = 0, skipped = 0 } = stats;
-    return {
-      passed: expected + flaky,
-      total: expected + unexpected + flaky + skipped,
-    };
+  if (!report) return null;
+  for (const { tests } of Object.values(ADAPTERS)) {
+    const counts = tests?.(report);
+    if (counts) return counts;
   }
-  if (typeof report?.["numTotalTests"] === "number")
-    return {
-      passed: Number(report["numPassedTests"] ?? 0),
-      total: report["numTotalTests"],
-    };
   return null;
 }
 

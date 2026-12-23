@@ -9,48 +9,27 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
+import { ADAPTERS } from "./adapters.mjs";
 import { runsDir } from "./runs-dir.mjs";
 
 /**
- * How far a running run is, counted from what the run writes: its output and the progress files of
- * the Vitest reporter. It executes no test.
+ * How far a running run is, counted from what the run writes: its output and the progress file of a
+ * framework's reporter. It executes no test.
  *
  * @remarks
  * `burst-progress.mjs` feeds a {@link Tracker} with the body's output and prints what it
- * counted for `dop-burst`. Vitest's totals are exact (the reporter sees the file
- * list before the first file runs, `vitest-progress-reporter.mjs`),
- * Playwright's come from its `Running N tests` line, turbo prints its task
- * count only at the end, so the total is the last comparable run's
- * ({@link loadHistory}) and carries a `~`. A turbo task counts once it has
- * started, since turbo's stream output names no end of a task. The isolated
- * retry of red Vitest files counts into its own file
- * ({@link retryProgressFile}), so the run's count stays on the line. A part
+ * counted for `dop-burst`. Each adapter brings the counter of its part (`adapters.mjs`). A total the
+ * run does not tell is the last comparable run's
+ * ({@link loadHistory}) and carries a `~`. A part
  * that is done shows how long it took, a running one how long it runs, both
  * from when the tracker first saw it.
  */
-
-/**
- * Prefix of a line that states the exact turbo task count before `turbo run`
- * starts; the project's body prints it.
- */
-export const TURBO_TOTAL_PREFIX = "turbo-total: ";
 
 /** Weight of a part with no history, in ms: it counts as a minute. */
 const DEFAULT_PART_MS = 60_000;
 
 /** File of the last comparable runs' totals and durations, under the runs folder. */
 const HISTORY_FILE = "progress-totals.json";
-
-/**
- * Counts of one Vitest run, as the reporter leaves them.
- *
- * @typedef {object} VitestCounts
- * @property {number} done - Files done
- * @property {number} total - Files in all
- * @property {number} [tests] - Tests done
- * @property {number} [red] - Red files
- * @property {number} [redTests] - Red tests
- */
 
 /**
  * One part of a run that counts.
@@ -60,10 +39,10 @@ const HISTORY_FILE = "progress-totals.json";
  * @property {number | null} total - Units in all, null when unknown
  * @property {boolean} exact - The total is stated by the run itself
  * @property {boolean} [finished] - The part has ended
- * @property {number} [red] - Red units (turbo tasks, test files, e2e tests)
- * @property {number} [tests] - Vitest: tests done
- * @property {number} [redTests] - Vitest: red tests
- * @property {VitestCounts} [retry] - The isolated retry of the red files (Vitest) or tests (e2e)
+ * @property {number} [red] - Red units
+ * @property {number} [tests] - Tests done, where the units are files
+ * @property {number} [redTests] - Red tests, where the units are files
+ * @property {{ done: number, total: number, red?: number, file?: string }} [retry] - The isolated retry of its reds
  */
 
 /**
@@ -76,98 +55,34 @@ const HISTORY_FILE = "progress-totals.json";
  * What a tracker knows right now.
  *
  * @typedef {object} Snapshot
- * @property {Partial<Record<"turbo" | "vitest" | "e2e", Part>>} parts - The parts seen so far
+ * @property {Record<string, Part>} parts - The parts seen so far, by the key their adapter counts under
  * @property {Record<string, PartTime>} [times] - Per part, when it was seen first and changed last
  */
-
-/**
- * The progress file of the isolated retry of a run's red Vitest files, beside
- * the run's own (`vitest.json` → `vitest.retry.json`).
- *
- * @param {string} file - The run's progress file
- * @returns {string} The retry's
- */
-export function retryProgressFile(file) {
-  return `${file.replace(/\.json$/, "")}.retry.json`;
-}
-
-/**
- * @param {string} file - A Vitest progress file
- * @returns {VitestCounts | null} Its counts, null when there is none yet
- */
-function readCounts(file) {
-  try {
-    const counts = JSON.parse(readFileSync(file, "utf8"));
-    return Number.isFinite(counts.done) && Number.isFinite(counts.total)
-      ? counts
-      : null;
-  } catch {
-    return null; // no file yet: Vitest has not started
-  }
-}
 
 /** Reads a run's output line by line and counts what finished. */
 export class Tracker {
   rest = "";
-  /** @type {Set<string>} */
-  turboStarted = new Set();
-  /** @type {Map<string, { since: number, active: number }>} Non-cached turbo tasks with start and last output time */
-  turboRunning = new Map();
-  /** @type {number | null} */
-  turboTotal = null;
-  /** @type {number | null} */
-  turboFinished = null;
-  turboRed = 0;
-  /** @type {number | null} */
-  e2eTotal = null;
-  /** @type {Map<string, boolean>} e2e test number → its last result was red */
-  e2eDone = new Map();
-  /** @type {Map<string, { file: string, name: string, at: number }>} The red e2e tests by number */
-  e2eReds = new Map();
-  /**
-   * The runner's isolated retries of red e2e tests,
-   * each its own Playwright run, counted apart from the run's tests.
-   *
-   * @type {{ total: number, runs: number, done: Map<string, boolean> } | null}
-   */
-  e2eRetry = null;
-  /** The next `Running N tests` line is a retry's. */
-  e2eRetryNext = false;
-  /** The test lines now are a retry's. */
-  e2eInRetry = false;
   /** @type {Record<string, PartTime>} */
   times = {};
   /** @type {Record<string, string>} */
   counts = {};
-  /** @type {VitestCounts | null} The last counts the reporter's file held */
-  vitestRead = null;
 
   /**
-   * @param {string | null} [vitestFile] - The Vitest reporter's progress file
+   * @param {string | null} [file] - The progress file a framework's reporter writes
    * @param {() => number} [clock] - The clock the part times are read from
    */
-  constructor(vitestFile = null, clock = Date.now) {
-    this.vitestFile = vitestFile;
+  constructor(file = null, clock = Date.now) {
     this.clock = clock;
-  }
-
-  /** Forget every count: what is fed next is counted as a run of its own. */
-  reset() {
-    this.rest = "";
-    this.turboStarted = new Set();
-    this.turboRunning = new Map();
-    this.turboTotal = null;
-    this.turboFinished = null;
-    this.turboRed = 0;
-    this.e2eTotal = null;
-    this.e2eDone = new Map();
-    this.e2eReds = new Map();
-    this.e2eRetry = null;
-    this.e2eRetryNext = false;
-    this.e2eInRetry = false;
-    this.times = {};
-    this.counts = {};
-    this.vitestRead = null;
+    this.counters = Object.values(ADAPTERS).map((adapter) => ({
+      adapter,
+      counter: adapter.counter({
+        file,
+        clock,
+        mark: (count) => this.mark(adapter.counts, count),
+      }),
+    }));
+    /** Whether a reporter has counted: from then on a line can be a test's own output. */
+    this.inTests = false;
   }
 
   /**
@@ -192,172 +107,50 @@ export class Tracker {
   feed(chunk) {
     const lines = (this.rest + stripVTControlCharacters(chunk)).split(/\r?\n/);
     this.rest = lines.pop() ?? "";
-    for (const line of lines) this.line(line);
-  }
-
-  /** @param {string} line - One plain line */
-  line(line) {
-    // Once Vitest runs, a turbo line is a test's own output, not the run's.
-    const inTests = this.vitestRead !== null;
-    if (
-      line.startsWith(TURBO_TOTAL_PREFIX) &&
-      this.turboFinished === null &&
-      !inTests
-    ) {
-      const n = Number(line.slice(TURBO_TOTAL_PREFIX.length).trim());
-      if (Number.isInteger(n) && n > 0) {
-        this.turboTotal = n;
-        this.mark("turbo", String(this.turboStarted.size));
-      }
-      return;
-    }
-    const tasks = /^\s*Tasks:\s+(\d+) successful, (\d+) total/.exec(line);
-    if (tasks && this.turboFinished === null && !inTests) {
-      this.turboFinished = Number(tasks[2]);
-      this.turboRed = Math.max(0, this.turboFinished - Number(tasks[1]));
-      this.turboRunning.clear();
-      this.mark("turbo", "end");
-      return;
-    }
-    if (this.turboFinished === null && !inTests) {
-      const start = /^(.+?): cache (hit|miss|bypass)\b/.exec(line);
-      if (start) {
-        const name = start[1] ?? "";
-        this.turboStarted.add(name);
-        if (start[2] !== "hit") {
-          const t = this.clock();
-          this.turboRunning.set(name, { since: t, active: t });
-        }
-        this.mark("turbo", String(this.turboStarted.size));
-        return;
-      }
-      if (this.turboRunning.size > 0) {
-        const sep = line.indexOf(": ");
-        if (sep > 0) {
-          const task = this.turboRunning.get(line.slice(0, sep));
-          if (task) task.active = this.clock();
-        }
-      }
-    }
-    if (/^e2e: isolated retry of /.test(line) && this.e2eTotal !== null) {
-      this.e2eRetry ??= { total: 0, runs: 0, done: new Map() };
-      this.e2eRetryNext = true;
-      return;
-    }
-    const total = /^\s*Running (\d+) tests? using \d+ workers?/.exec(line);
-    if (total) {
-      if (this.e2eRetryNext && this.e2eRetry) {
-        this.e2eRetry.total += Number(total[1]);
-        this.e2eRetry.runs += 1;
-        this.e2eRetryNext = false;
-        this.e2eInRetry = true;
-        this.mark("e2e", `retry ${String(this.e2eRetry.total)}`);
-        return;
-      }
-      this.e2eTotal = Number(total[1]);
-      this.e2eDone.clear();
-      this.e2eReds.clear();
-      this.e2eRetry = null;
-      this.e2eInRetry = false;
-      this.mark("e2e", "0");
-      return;
-    }
-    const done = /^\s*([✓✘×-])\s+(\d+) \[/.exec(line);
-    if (done) {
-      const red = done[1] === "✘" || done[1] === "×";
-      if (this.e2eInRetry && this.e2eRetry) {
-        this.e2eRetry.done.set(
-          `${String(this.e2eRetry.runs)}:${done[2] ?? ""}`,
-          red,
-        );
-        this.mark("e2e", `retry ${String(this.e2eRetry.done.size)}`);
-        return;
-      }
-      this.e2eDone.set(done[2] ?? "", red);
-      const said = /\] › (\S+?\.\w+)(?::\d+)* › (.*?)(?: \([\d.]+m?s\))?$/.exec(
-        line,
-      );
-      if (red && said)
-        this.e2eReds.set(done[2] ?? "", {
-          file: said[1] ?? "",
-          name: said[2] ?? "",
-          at: this.clock(),
-        });
-      else this.e2eReds.delete(done[2] ?? "");
-      this.mark("e2e", String(this.e2eDone.size));
-    }
+    for (const line of lines)
+      this.counters.some(({ counter }) => counter.line?.(line, this.inTests));
   }
 
   /**
-   * The counts, with the Vitest reporter's files read now.
+   * The counts, with a reporter's progress file read now.
    *
    * @returns {Snapshot} What is known
    */
   snapshot() {
     /** @type {Snapshot["parts"]} */
     const parts = {};
-    if (this.turboFinished !== null)
-      parts.turbo = {
-        done: this.turboFinished,
-        total: this.turboFinished,
-        exact: true,
-        finished: true,
-        red: this.turboRed,
-      };
-    else if (this.turboStarted.size > 0 || this.turboTotal !== null)
-      parts.turbo = {
-        done: this.turboStarted.size,
-        total: this.turboTotal,
-        exact: this.turboTotal !== null,
-        finished: false,
-      };
-    if (this.e2eTotal !== null) {
-      const done = this.e2eDone.size;
-      const r = this.e2eRetry;
-      const retry = r && {
-        done: r.done.size,
-        total: r.total,
-        red: [...r.done.values()].filter(Boolean).length,
-      };
-      parts.e2e = {
-        done,
-        total: this.e2eTotal,
-        exact: true,
-        finished:
-          done >= this.e2eTotal &&
-          !this.e2eRetryNext &&
-          (!retry || retry.done >= retry.total),
-        red: [...this.e2eDone.values()].filter(Boolean).length,
-        ...(retry ? { retry } : {}),
-      };
-    }
-    const read = this.vitestFile ? readCounts(this.vitestFile) : null;
-    // A file that cannot be read for a moment is no run that has not started.
-    if (read) this.vitestRead = read;
-    const vitest = this.vitestRead;
-    if (vitest) {
-      const retry = this.vitestFile
-        ? readCounts(retryProgressFile(this.vitestFile))
-        : null;
-      parts.vitest = {
-        done: vitest.done,
-        total: vitest.total,
-        exact: true,
-        finished:
-          vitest.done >= vitest.total && (!retry || retry.done >= retry.total),
-        ...(Number.isFinite(vitest.tests) ? { tests: vitest.tests } : {}),
-        ...(Number.isFinite(vitest.red) ? { red: vitest.red } : {}),
-        ...(Number.isFinite(vitest.redTests)
-          ? { redTests: vitest.redTests }
-          : {}),
-        ...(retry ? { retry } : {}),
-      };
-      this.mark(
-        "vitest",
-        `${String(vitest.done)}/${String(retry?.done ?? "")}`,
-      );
+    for (const { adapter, counter } of this.counters) {
+      const part = counter.part();
+      if (!part) continue;
+      parts[adapter.counts] = part;
+      if (adapter.unit === "files") this.inTests = true;
     }
     return { parts, times: { ...this.times } };
+  }
+
+  /**
+   * The units that run now, for the parts whose output names them.
+   *
+   * @returns {{ lane: string, name: string, since: number, active: number }[]} One entry each
+   */
+  running() {
+    return this.counters.flatMap(({ adapter, counter }) =>
+      (counter.running?.() ?? []).map((unit) => ({
+        lane: adapter.lane,
+        ...unit,
+      })),
+    );
+  }
+
+  /**
+   * The red tests the output named.
+   *
+   * @returns {{ lane: string, file: string, name: string, at: number }[]} One entry each
+   */
+  reds() {
+    return this.counters.flatMap(({ adapter, counter }) =>
+      (counter.reds?.() ?? []).map((red) => ({ lane: adapter.lane, ...red })),
+    );
   }
 }
 
@@ -457,19 +250,19 @@ function plural(n, one, many) {
  * The counts of one part, without its time: `vitest 1949/1949 dateien, 11816
  * tests, 1 rot (1 test) → retry 1/1 grün`, `e2e 348/348, 4 rot → retry 4/4, 3 rot`.
  *
- * @param {"turbo" | "vitest" | "e2e"} name - The part
+ * @param {import("./adapters.mjs").Adapter} adapter - What counted it
  * @param {Part} now - Its counts
  * @param {number | null} total - Its total, its own or the last run's
  * @returns {string} The text
  */
-function partText(name, now, total) {
+function partText({ counts: name, unit }, now, total) {
   const count =
     total === null
       ? `${name} ${String(now.done)}`
       : `${name} ${String(now.done)}/${now.exact ? "" : "~"}${String(total)}`;
-  if (name === "turbo")
+  if (unit === "tasks")
     return `${count} ${now.finished ? "fertig" : "gestartet"}${now.red ? `, ${String(now.red)} rot` : ""}`;
-  let text = name === "e2e" ? count : `${count} dateien`;
+  let text = unit === "files" ? `${count} dateien` : count;
   if (now.tests !== undefined) text += `, ${String(now.tests)} tests`;
   if (now.red !== undefined) {
     text += `, ${String(now.red)} rot`;
@@ -496,12 +289,12 @@ function partText(name, now, total) {
  *   share done (null without a total) and the time left (null when nothing tells it)
  */
 export function measure(snapshot, past, elapsedMs, timing) {
-  const names = /** @type {const} */ (["turbo", "vitest", "e2e"]);
   /** @type {string[]} */
   const shown = [];
   let weight = 0;
   let share = 0;
-  for (const name of names) {
+  for (const adapter of Object.values(ADAPTERS)) {
+    const name = adapter.counts;
     const now = snapshot.parts[name];
     const before = past?.parts[name];
     if (!now && !before) continue;
@@ -515,7 +308,7 @@ export function measure(snapshot, past, elapsedMs, timing) {
         : now.finished
           ? ` (${took(time.last - time.start)})`
           : `, seit ${took(clock - time.start)}`;
-      shown.push(`${partText(name, now, total)}${when}`);
+      shown.push(`${partText(adapter, now, total)}${when}`);
     }
     if (total) {
       // The yardstick's time scales with the count: 133 files that took 2 min say little about 2092.

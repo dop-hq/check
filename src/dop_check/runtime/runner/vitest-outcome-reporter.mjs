@@ -6,13 +6,21 @@
 // environment. Without one it writes nothing. The
 // file gets `{ reason, unhandled, failed, projects, tests }`: Vitest's own end reason, the
 // count of unhandled errors (which no test file owns), the repo-relative
-// paths of the failed test files, each failed file's project, and the failed
-// tests by file, full name and project (the isolated retry's ledger lines and their lane, vitest-retry.mjs). Vitest's JSON reporter cannot stand in for
+// paths of the failed test files, each failed file's project, and every test
+// by file, full name, project and status (`vitest-adapter.mjs` reads it). Vitest's JSON reporter cannot stand in for
 // it: its `success` ignores unhandled errors, and a red run whose failure no
 // file owns must not pass for a run that names every red.
 
 import { writeFileSync } from "node:fs";
 import { relative } from "node:path";
+
+/** What the states of an ended run's tests are called; one still pending never ran. @type {Record<string, string>} */
+const STATUS = {
+  passed: "passed",
+  failed: "failed",
+  skipped: "skipped",
+  pending: "skipped",
+};
 
 export default class OutcomeReporter {
   /** @param {{ file?: string }} [options] - Where the outcome JSON goes, default `DOP_CHECK_VITEST_OUTCOME` */
@@ -51,10 +59,11 @@ export default class OutcomeReporter {
           red.map((module) => [this.pathOf(module), module.project?.name]),
         ),
         tests: testModules.flatMap((module) =>
-          [...module.children.allTests("failed")].map((test) => ({
+          [...module.children.allTests()].map((test) => ({
             file: this.pathOf(module),
             name: test.fullName,
             project: module.project?.name,
+            status: STATUS[test.result().state],
           })),
         ),
       }),

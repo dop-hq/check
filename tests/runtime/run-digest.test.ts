@@ -12,13 +12,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
-  DETAIL_LINES,
   digestText,
   groupReds,
   parseReds,
   pruneTestRuns,
   TEST_RUN_MAX_AGE_MS,
 } from "../../src/dop_check/runtime/caller/run-digest.mjs";
+import { DETAIL_LINES } from "../../src/dop_check/runtime/caller/vitest-reader.mjs";
 
 const VITEST_LOG = [
   "stdout | noise",
