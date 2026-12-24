@@ -42,6 +42,7 @@ import { RUN_LEDGER_FILE, TREE_FILE } from "./remote-result.mjs";
 import { settleRecord } from "./run-result.mjs";
 import { OUTPUT_TEED_ENV } from "./output-teed.mjs";
 import { SLOT_HELD_ENV } from "./run-limits.mjs";
+import { RUNNER_DIR } from "./runner-dir.mjs";
 import { runServed } from "./serve-tests.mjs";
 import { startChild } from "./start-child.mjs";
 import { RUNNER_HIDDEN } from "./worktree-tree.mjs";
@@ -99,6 +100,7 @@ const log = runLog && spec.digest && !isRemote ? runLog : undefined;
 
 const env = /** @type {NodeJS.ProcessEnv} */ ({
   ...process.env,
+  ...RUNNER_DIR,
   [SLOT_HELD_ENV]: "1",
   ...(runDir ? { DOP_CHECK_RUN_DIR: runDir } : {}),
   ...(isRemote

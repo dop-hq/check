@@ -123,6 +123,7 @@ Every other `DOP_CHECK_*` variable is internal.
 | `DOP_CHECK_PLAYWRIGHT_OUTCOME` | The file of Playwright's JSON report, which the isolated retry reads; `PLAYWRIGHT_JSON_OUTPUT_FILE` names the same one. |
 | `DOP_CHECK_PLAYWRIGHT_WORKERS` | The number of workers a run of Playwright itself was granted. |
 | `DOP_CHECK_NO_STAMP` | `1` on a target, whose body must write no stamp. |
+| `DOP_CHECK_RUNNER_DIR` | The folder of the package's files beside the tests, here and on a target ([a body of the project's own](#a-body-of-the-projects-own)). |
 | `DOP_CHECK_CHROME` | The path of the browser installed on a target, for a Playwright config. |
 
 A person or a machine sets these:
@@ -136,3 +137,27 @@ A person or a machine sets these:
 | `DOP_CHECK_DEDICATED_RUNNER` | `1` on a machine that runs this one run alone: the framework gets a worker for each cpu, as far as the memory carries them. |
 
 `DOP_BURST=0` keeps a run on this machine, as everywhere in `dop-burst`.
+
+## A body of the project's own
+
+A script with the adapter `null` starts its tests itself, and may take the rest from the package.
+It imports one module, by the variable that says where the files lie on this machine:
+
+```js
+const { FILES, retryOutcome } = await import(
+  join(process.env.DOP_CHECK_RUNNER_DIR, "for-bodies.mjs")
+);
+```
+
+| Export | What it does |
+|---|---|
+| `retryOutcome` | Gives the reds of an outcome file their isolated retry and writes the flaky ledger. |
+| `FILES` | The paths of the two Vitest reporters, of `retry` (a framework with its isolated retry as one command) and of `withMeta` (a command that leaves a `run.json`). |
+| `notePart`, `noteStamp`, `SCOPE_FILE` | What the body leaves for its `run.json`: a part's result, a stamp, and the name of the file with its `scope`. |
+| `countsOf` | The counts of the report in a run folder. |
+| `guardChild`, `watchRun`, `stallMessage`, `STALLED_EXIT` | End a command that hangs, without output and CPU for three minutes, with `77`. |
+| `startRunMeta`, `collectEnv` | The `run.json` and the machine's load of a body that writes its own record. |
+| `TURBO_TOTAL_PREFIX` | The start of the line that tells the progress how many turbo tasks there are. |
+| `OUTPUT_TEED_ENV`, `RETRY_BUDGET_MS`, `shaOf` | The variable that names a log already written, the time all retries may take, a checkout's commit. |
+
+Nothing else under that folder is meant for a project, and it can change with any version.

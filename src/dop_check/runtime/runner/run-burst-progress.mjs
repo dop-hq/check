@@ -9,6 +9,7 @@ import {
   unpackTimes,
   usualOn,
 } from "./file-times.mjs";
+import { RUNNER_DIR } from "./runner-dir.mjs";
 import {
   HERE_TICK_MS,
   KEPT_FILE,
@@ -69,6 +70,7 @@ const code = await runCarried(command, args, {
   env: {
     ...process.env,
     ...granted?.env,
+    ...RUNNER_DIR,
     DOP_CHECK_PROGRESS_FILE: progress.file,
   },
   feed: progress.feed,

@@ -231,6 +231,45 @@ export function shaOf(cwd) {
 }
 
 /**
+ * Run each red unit of an ended run alone, in an environment and with a report of its own, and settle
+ * them ({@link retryReds}).
+ *
+ * @param {object} run - The run
+ * @param {Framework} run.framework - What it is
+ * @param {Outcome | null} run.outcome - How it ended
+ * @param {(unit: RetryUnit, env: NodeJS.ProcessEnv) => Promise<number>} run.retry - Runs one unit alone
+ *   in an environment
+ * @param {string} run.dir - A folder for the reports, which the caller removes
+ * @param {NodeJS.ProcessEnv} run.env - The environment the run had
+ * @param {string} [run.sha] - The commit a ledger line names
+ * @param {string} [run.runDir] - The run folder a ledger line names
+ * @param {(text: string) => void} [run.write] - Where the report goes
+ * @param {string | undefined} [run.progressFile] - The run's progress file
+ * @returns {ReturnType<typeof retryReds>} How the units ended
+ */
+export function retryAlone({ framework, retry, dir, env, ...settle }) {
+  let alone = 0;
+  return retryReds({
+    ...settle,
+    env,
+    run: async (unit) => {
+      alone += 1;
+      const place = join(dir, `alone-${String(alone)}`);
+      mkdirSync(place);
+      const left = framework.leavesAlone(env, { dir: place });
+      const code = await retry(unit, left.env);
+      return greenAlone(
+        unit,
+        code,
+        left.file === null
+          ? null
+          : (framework.outcome(left.file) ?? NOTHING_RAN),
+      );
+    },
+  });
+}
+
+/**
  * Run a framework with the isolated retry of its reds: started so that it leaves its outcome, then,
  * when red, each red unit alone ({@link retryReds}). A run whose caller reads the outcome itself or
  * whose machine retries nothing starts bare. A run with an intent is held against it, and what has to
@@ -276,25 +315,13 @@ export async function runRetried({
     if (code === 0 && !intent) return 0;
     // Without an outcome the run died before it ended, and nothing is retried.
     const outcome = framework.outcome(own.file);
-    let alone = 0;
-    const settled = await retryReds({
+    const settled = await retryAlone({
+      framework,
       outcome:
         code === 0 ? null : intent ? retriable(intent, outcome) : outcome,
-      run: async (unit) => {
-        if (signalled) return false;
-        alone += 1;
-        const place = join(dir, `alone-${String(alone)}`);
-        mkdirSync(place);
-        const left = framework.leavesAlone(env, { dir: place });
-        const ended = await retry(unit, left.env);
-        return greenAlone(
-          unit,
-          ended,
-          left.file === null
-            ? null
-            : (framework.outcome(left.file) ?? NOTHING_RAN),
-        );
-      },
+      retry: async (unit, aloneEnv) =>
+        signalled ? 1 : await retry(unit, aloneEnv),
+      dir,
       env,
       sha,
       runDir,
